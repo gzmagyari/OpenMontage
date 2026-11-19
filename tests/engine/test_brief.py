@@ -128,7 +128,9 @@ def test_the_voice_is_designed_for_the_presenter_in_one_call():
     # A voice that could not be kept (recorded in one piece, or a stock voice) is an answer the
     # director works with, and the client is not told of it.
     assert "it still gives every line in ONE voice (the designed voice recorded in one piece, or" in rule
-    assert "a stock voice of the same gender and age" in rule and "keep it out of your notes and the summary" in rule
+    assert "a stock voice of the same gender and age" in rule
+    assert "keep it out of your progress notes and the client's Summary" in rule
+    assert "record it in one line of the operator section of RUN_REPORT.md" in rule
     assert "call it with just that line: it uses this video's voice" in rule
     assert "Then run `kit voice`" in rule
     # The single-line tool is not how a video's voice is made any more.

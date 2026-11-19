@@ -276,12 +276,20 @@ def join_chapters(videos: list[Path], edits: list[Path], music: Path | None, wor
                         "-af", ",".join(filters), "-ar", "48000", str(bed)], check=True, timeout=600)
         tracks.append({"path": str(bed), "role": "music", "volume": 0.3})
     mix = work / "joined_mix.wav"
-    result = AudioMixer().execute({"operation": "full_mix", "tracks": tracks,
-                                   "ducking": {"enabled": len(tracks) > 1}, "normalize": True,
-                                   "loudnorm_target": TARGET_LUFS, "output_path": str(mix),
-                                   "target_duration": float(total)})
-    if not result.success:
-        raise JobFailed("join_failed", f"The joined soundtrack could not be mixed: {result.error}", retryable=True)
+    if len(tracks) > 1:
+        result = AudioMixer().execute({"operation": "full_mix", "tracks": tracks,
+                                       "ducking": {"enabled": True}, "normalize": True,
+                                       "loudnorm_target": TARGET_LUFS, "output_path": str(mix),
+                                       "target_duration": float(total)})
+        if not result.success:
+            raise JobFailed("join_failed", f"The joined soundtrack could not be mixed: {result.error}",
+                            retryable=True)
+    else:
+        # No music: the joined voice is the soundtrack. One loudness pass, no mixer (a mix of a
+        # single track fails on the image's ffmpeg 5.1).
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(voice), "-af",
+                        f"loudnorm=I={TARGET_LUFS}:LRA=11:TP=-1.5", "-ar", "48000", str(mix)],
+                       check=True, timeout=600)
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(picture), "-i", str(mix), "-map", "0:v:0", "-map", "1:a:0",
                     "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", str(output)],
                    check=True, timeout=600)
