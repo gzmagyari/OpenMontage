@@ -220,3 +220,97 @@ def test_two_chapters_join_into_one_video_with_one_soundtrack(tmp_path):
     # Without music the joined voice alone is the soundtrack.
     plain = S.join_chapters(videos, edits, None, tmp_path / "work2", tmp_path / "exports" / "plain.mp4")
     assert plain["music"] is False and (tmp_path / "exports" / "plain.mp4").is_file()
+
+
+@pytest.mark.asyncio
+async def test_a_planned_series_starts_its_chapters_through_the_real_manager_and_joins_them(tmp_path, monkeypatch):
+    """The parent job runs on the manager's own event loop and starts its chapters there. A stand-in
+    plays each chapter; the plan is already on disk, so nothing is planned or bought."""
+    import asyncio
+    import dataclasses
+
+    from engine.config import load_settings
+    from engine.jobs.limits import Limits
+    from engine.jobs.manager import JobManager
+    from engine.jobs.models import JobKind, JobStatus
+    from engine.jobs.store import JobStore
+    from engine.services import EngineServices
+
+    monkeypatch.setenv("OPENMONTAGE_DATA_DIR", str(tmp_path / "data"))
+    settings = dataclasses.replace(load_settings(), data_dir=tmp_path / "data", projects_dir=tmp_path / "projects",
+                                   max_active_jobs=5, max_queued_jobs=5)
+    settings.ensure_dirs()
+    monkeypatch.setattr(S, "_media_seconds", lambda path: 30.0)
+    seen: dict[str, dict] = {}
+    started: list[str] = []
+
+    async def chapter_runner(ctx):
+        chapter = ctx.job.request["options"]["chapter"]
+        started.append(ctx.job.id)
+        project = ctx.project_dir
+        seen[ctx.job.id] = {
+            "index": chapter["index"], "parent": ctx.job.parent_job_id,
+            "portrait": (project / "refs" / "01_presenter_portrait.png").is_file(),
+            "voice": json.loads((project / "artifacts" / "voice.json").read_text(encoding="utf-8"))["voice_id"],
+            "lines": sorted(p.stem for p in (project / "assets" / "audio").glob("*.mp3")),
+        }
+        while len(started) < 2:  # both chapters are in flight at once
+            await asyncio.sleep(0.01)
+        (ctx.files_dir / "video.mp4").write_bytes(b"chapter")
+        (ctx.files_dir / "RUN_REPORT.md").write_text(f"report {chapter['index']}", encoding="utf-8")
+        ctx.add_cost("take", 1.0 + chapter["index"], provider="fal")
+        return {"video": {"name": "video.mp4"}, "agent": {"cost_usd": 0.5, "turns": 3, "duration_ms": 1000}}
+
+    def fake_join(videos, edits, music, work, output):
+        assert [Path(v).read_bytes() for v in videos] == [b"chapter", b"chapter"]
+        assert music is not None and Path(music).name == "music.mp3"
+        Path(output).parent.mkdir(parents=True, exist_ok=True)
+        Path(output).write_bytes(b"joined")
+        return {"seconds": 120.0, "chapter_seconds": [60.0, 60.0], "music_stops": 0, "music": True}
+
+    monkeypatch.setattr(S, "join_chapters", fake_join)
+    monkeypatch.setattr(S, "seam_sheet", lambda *a, **k: False)
+
+    store, services = JobStore(settings.jobs_dir), EngineServices(settings)
+    manager = JobManager(settings, store, Limits(settings),
+                         {JobKind.SERIES: S.run_series, JobKind.VIDEO: chapter_runner}, services)
+    services.manager = manager
+    request = {"prompt": "a long video", "references": [],
+               "options": {"profile": "youtube", "resolution": "480p", "duration_seconds": 120,
+                           "chapter_seconds": 60, "music": True, "max_budget_usd": 7, "language": "en"}}
+    parent, _ = manager.create_draft(JobKind.SERIES, request)
+    project = settings.projects_dir / parent.id
+    chapters = [{"id": "c1", "title": "One", "note": "n", "lines": [{"id": "A1", "text": "a"}, {"id": "A2", "text": "b"}]},
+                {"id": "c2", "title": "Two", "note": "n", "lines": [{"id": "B1", "text": "c"}, {"id": "B2", "text": "d"}]}]
+    for sub in ("artifacts", "assets/audio", "assets/images", "composition/src/look"):
+        (project / sub).mkdir(parents=True)
+    for line in ("A1", "A2", "B1", "B2", "music"):
+        (project / "assets" / "audio" / f"{line}.mp3").write_bytes(b"a")
+    (project / "assets" / "images" / "portrait.png").write_bytes(b"p")
+    (project / "composition" / "src" / "look" / "tokens.ts").write_text("tokens", encoding="utf-8")
+    (project / "artifacts" / "voice.json").write_text('{"kind": "saved", "voice_id": "v1"}', encoding="utf-8")
+    (project / "artifacts" / "series.json").write_text(json.dumps({"title": "t", "chapters": chapters}), encoding="utf-8")
+    (project / S._STATE).write_text(json.dumps({"planned": True, "plan_budget": 1.0,
+                                                "plan_agent": {"cost_usd": 0.4, "turns": 9, "duration_ms": 5000}}),
+                                    encoding="utf-8")
+
+    manager.start_draft(parent.id)
+    for _ in range(600):
+        if store.get(parent.id).is_terminal:
+            break
+        await asyncio.sleep(0.02)
+    job = store.get(parent.id)
+    assert job.status == JobStatus.COMPLETED, job.error
+
+    assert sorted(v["index"] for v in seen.values()) == [1, 2]
+    assert all(v["parent"] == parent.id and v["portrait"] and v["voice"] == "v1" for v in seen.values())
+    assert sorted(v["lines"] for v in seen.values()) == [["A1", "A2"], ["B1", "B2"]]
+    # The parent's bill is its chapters' bills, line for line, and the result names each chapter.
+    assert sorted(line.item for line in job.cost.lines) == ["ch1 take", "ch2 take"]
+    assert job.cost.spent_usd == pytest.approx(5.0)
+    assert [c["index"] for c in job.result["series"]["chapters"]] == [1, 2]
+    assert job.result["series"]["seams"] == [60.0]
+    assert job.result["agent"]["cost_usd"] == pytest.approx(1.4) and job.result["agent"]["turns"] == 15
+    assert (store.files_dir(parent.id) / "video.mp4").read_bytes() == b"joined"
+    report = (store.files_dir(parent.id) / "RUN_REPORT.md").read_text(encoding="utf-8")
+    assert "report 1" in report and "report 2" in report

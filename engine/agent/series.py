@@ -393,10 +393,12 @@ async def run_series(ctx: JobContext) -> dict[str, Any]:
     limit = int(limit) if limit else len(chapters)
     kids: dict[str, dict[str, Any]] = state.setdefault("chapters", {})
 
-    def start(chapter: dict[str, Any]) -> str:
+    async def start(chapter: dict[str, Any]) -> str:
+        # The manager is called here, on the event loop (it starts the job's task on the running
+        # loop); only the copying of files goes to a thread.
         job, _created = manager.create_draft(JobKind.VIDEO, chapter_request(request, chapter, budget_each),
                                              parent_job_id=ctx.job.id)
-        seed_chapter(project_dir, ctx.settings.projects_dir / job.id, chapter)
+        await asyncio.to_thread(seed_chapter, project_dir, ctx.settings.projects_dir / job.id, chapter)
         manager.start_draft(job.id)
         return job.id
 
@@ -423,7 +425,7 @@ async def run_series(ctx: JobContext) -> dict[str, Any]:
                         raise JobFailed("chapter_failed", f"Chapter {chapter['index']} could not be made: "
                                         f"{str(reason)[:600]}", retryable=True)
                     ctx.warn(f"chapter {chapter['index']} failed once and was started again")
-                    entry.update(job_id=await asyncio.to_thread(start, chapter), retried=True)
+                    entry.update(job_id=await start(chapter), retried=True)
                     _save_state(project_dir, state)
                     running += 1
                 elif job.status == JobStatus.COMPLETED:
@@ -432,7 +434,7 @@ async def run_series(ctx: JobContext) -> dict[str, Any]:
                     running += 1
             while waiting and running < limit:
                 chapter = waiting.pop(0)
-                kids[str(chapter["index"])] = {"job_id": await asyncio.to_thread(start, chapter), "retried": False}
+                kids[str(chapter["index"])] = {"job_id": await start(chapter), "retried": False}
                 _save_state(project_dir, state)
                 running += 1
             if done == len(chapters):
