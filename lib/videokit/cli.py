@@ -3,6 +3,7 @@
   kit init [--look NAME]     stage composition/ (entry file, scene registry, edit skeleton, look)
   kit look NAME [--force]    copy another starter look into the job (before restyling it)
   kit voice [--model base]   after the lines are spoken: prepare audio, time the words, lay the spine
+  kit lengths                how long each recording is in the video (pauses tightened), and the total
   kit check [--draft]        check the edit; --draft accepts files that are still generating
   kit sheet [--draft]        one sheet of the telling frames, with layout findings
   kit mix                    the soundtrack: voice on the spine, music under it, -14 LUFS
@@ -120,6 +121,35 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(f"Cover: the frame at {made['at']:.2f} s of {made['video']} is {made['file']} "
               f"({made['width']}x{made['height']}). Look at it once: the face clear, the words on it readable.")
+        return 0
+
+    if command == "lengths":
+        from lib.videokit import voice
+        try:
+            rows = voice.lengths(project)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"kit: the recordings could not be measured: {exc}", file=sys.stderr)
+            return 2
+        if not rows:
+            print("kit: no recordings in assets/audio yet.", file=sys.stderr)
+            return 2
+        by_id = {row["id"]: row for row in rows}
+        groups: list[tuple[str, list[str]]] = []
+        try:
+            plan = json.loads((project / "artifacts" / "series.json").read_text(encoding="utf-8"))
+            for number, chapter in enumerate(plan.get("chapters") or [], start=1):
+                groups.append((f"chapter {number}", [str(line.get("id")) for line in chapter.get("lines") or []]))
+        except (OSError, ValueError, AttributeError):
+            groups = []
+        for row in rows:
+            print(f"{row['id']}: {row['seconds']:.2f} s in the video ({row['raw']:.2f} s recorded)")
+        for name, ids in groups:
+            missing = [i for i in ids if i not in by_id]
+            total = sum(by_id[i]["seconds"] for i in ids if i in by_id)
+            print(f"{name}: {total:.2f} s" + (f" (no recording yet for {', '.join(missing)})" if missing else ""))
+        print(f"total: {sum(row['seconds'] for row in rows):.2f} s in the video "
+              f"({sum(row['raw'] for row in rows):.2f} s recorded). Plan with the first figure: "
+              f"pauses are tightened when the video is made.")
         return 0
 
     print(f"kit: unknown command {command!r}. Try `kit help`.", file=sys.stderr)

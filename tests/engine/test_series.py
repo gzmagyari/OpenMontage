@@ -314,3 +314,48 @@ async def test_a_planned_series_starts_its_chapters_through_the_real_manager_and
     assert (store.files_dir(parent.id) / "video.mp4").read_bytes() == b"joined"
     report = (store.files_dir(parent.id) / "RUN_REPORT.md").read_text(encoding="utf-8")
     assert "report 1" in report and "report 2" in report
+
+
+@needs_ffmpeg
+def test_a_plan_is_measured_as_the_video_will_be_with_its_pauses_tightened(tmp_path, capsys):
+    """The proof run of 2026-11-19 planned 124 s from the recordings' own lengths and came out at
+    100 s: the video tightens every pause. The plan and its reader now measure the tightened line."""
+    from lib.videokit import cli, voice
+
+    audio = tmp_path / "assets" / "audio"
+    audio.mkdir(parents=True)
+    (tmp_path / "artifacts").mkdir()
+    spoken = "sine=frequency=300:duration=1"
+    for name in ("A1", "B1", "music"):
+        # One second of sound, one and a half of silence, one of sound: 3.5 s recorded.
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", spoken, "-f", "lavfi", "-i",
+                        "anullsrc=r=44100:cl=mono", "-f", "lavfi", "-i", spoken, "-filter_complex",
+                        "[1:a]atrim=duration=1.5[s];[0:a][s][2:a]concat=n=3:v=0:a=1[a]", "-map", "[a]",
+                        str(audio / f"{name}.mp3")], check=True)
+    rows = voice.lengths(tmp_path)
+    assert [row["id"] for row in rows] == ["A1", "B1"]  # the music bed is not a line
+    assert all(3.3 < row["raw"] < 3.7 and 2.0 < row["seconds"] < 2.8 for row in rows)
+
+    plan = {"title": "t", "chapters": [{"id": 1, "title": "One", "lines": [{"id": "A1", "text": "a"}]},
+                                       {"id": 2, "title": "Two", "lines": [{"id": "B1", "text": "b"}]}]}
+    (tmp_path / "artifacts" / "series.json").write_text(json.dumps(plan), encoding="utf-8")
+    assert cli.main(["lengths", "--project", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "A1: " in out and "chapter 1: " in out and "chapter 2: " in out and "total: " in out
+    # The chapters are told the same lengths.
+    chapters = S.read_series(tmp_path)
+    assert [c["seconds"] for c in chapters] == [rows[0]["seconds"], rows[1]["seconds"]]
+
+
+def test_the_plan_brief_measures_with_the_kit_and_runs_no_other_kit_command():
+    from pathlib import PurePosixPath
+
+    from engine.agent.brief import build_plan_brief
+
+    brief = " ".join(build_plan_brief(prompt="x", references=[], project_dir=PurePosixPath("/data/projects/p"),
+                                      budget_usd=1.0, duration_seconds=120, chapter_seconds=60, chapters=2,
+                                      language="en", music=True).split())
+    assert "run no `kit` command except `kit lengths`" in brief
+    assert "MEASURE with `kit lengths --project /data/projects/p`" in brief
+    assert "never plan with the length of the mp3 files" in brief
+    assert "About 336 words in all" in brief  # 2.8 words a second, pauses tightened

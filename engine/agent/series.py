@@ -110,9 +110,21 @@ def _media_seconds(path: Path) -> float | None:
         return None
 
 
+def _line_seconds(audio: Path, work: Path) -> float | None:
+    """A line's length in the video: its recording with the pauses tightened, exactly as the kit
+    and the take tool cut it. The raw recording runs about a fifth longer."""
+    try:
+        from lib.videokit.voice import trim
+
+        tight = trim(audio, work / f"{audio.stem}.wav")
+    except Exception:
+        return _media_seconds(audio)
+    return _media_seconds(tight) or _media_seconds(audio)
+
+
 def read_series(project_dir: Path) -> list[dict[str, Any]]:
     """The plan's chapters, checked: every chapter has lines, every line an id, its words and
-    its recording. Returns the chapters with `seconds` (the length of their recordings),
+    its recording. Returns the chapters with `seconds` (the length their lines have in the video),
     `prev_last` and `next_first` filled in. Raises JobFailed when the plan cannot be used."""
     path = project_dir / "artifacts" / "series.json"
     try:
@@ -137,7 +149,7 @@ def read_series(project_dir: Path) -> list[dict[str, Any]]:
                                 retryable=True)
             seen.add(line_id)
             audio = project_dir / "assets" / "audio" / f"{line_id}.mp3"
-            length = _media_seconds(audio) if audio.is_file() else None
+            length = _line_seconds(audio, project_dir / "work" / "kit" / "lengths") if audio.is_file() else None
             if not length:
                 raise JobFailed("plan_invalid", f"Line {line_id} of chapter {index} has no recording.", retryable=True)
             seconds += length

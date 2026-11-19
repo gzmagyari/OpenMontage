@@ -260,7 +260,7 @@ def build_plan_brief(
     music - and produces no footage. The chapters are then made in parallel from this plan."""
     project = str(project_dir)
     card = presenter_card(project_dir.name or project)
-    words = int(round(duration_seconds * 2.5))
+    words = int(round(duration_seconds * 2.8))
     music_step = (
         f"6. THE MUSIC BED, once for the whole video: tool `fal_lyria_music` ($0.10; describe genre, mood,\n"
         f"   instruments and tempo - a driving bed with real energy; `duration_seconds` = {duration_seconds:g}),\n"
@@ -276,8 +276,8 @@ never ask questions. Record your choices in the decision log instead of asking.
 You are the SHOWRUNNER of a long YouTube video that is made in chapters. Your job in this run is the
 PLAN: everything that must be the same across the whole video. Other directors will then produce the
 chapters at the same time, each from your plan, and the chapters are joined into one video.
-You make NO takes, NO clips and NO edit: never call `fal_avatar` or `h3_max_video`, and never run a
-`kit` command. When the plan below is written, stop.
+You make NO takes, NO clips and NO edit: never call `fal_avatar` or `h3_max_video`, and run no
+`kit` command except `kit lengths` (step 4). When the plan below is written, stop.
 
 ## The request
 
@@ -294,7 +294,7 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
    WebSearch first if the address is unclear) and keep every claim true to what the site says. Save
    2-4 of its real images or screenshots under `{project}/refs/`.
 2. THE WHOLE SCRIPT, split into {chapters} chapters. About {words} words in all (speech runs about
-   2.5 words a second). Chapter 1 opens the video: the hook and the promise in its first lines
+   2.8 words a second once its pauses are tightened). Chapter 1 opens the video: the hook and the promise in its first lines
    (and a numbered agenda when the video is a list). The last chapter delivers the payoff and the
    last line to camera. A middle chapter is one self-contained beat: no greeting, no recap, no
    sign-off. Write lines of one or two sentences, each at most about 25 words (one take holds one
@@ -313,8 +313,10 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
    `output_path` `{project}/assets/audio/<line id>.mp3`. If its answer says the lines were spoken by
    a STOCK voice, stop at once and say so in the report: a chaptered video is never made on a stock
    voice.
-   Then MEASURE: read the length of every recording (ffprobe through python) and add them up per
-   chapter. Each chapter must land within 15% of {chapter_seconds:g} seconds and the whole within 8%
+   Then MEASURE with `kit lengths --project {project}`: it prints how long every line is IN THE
+   VIDEO and the total. The video tightens every pause, so a recording's own length runs about a
+   fifth too long: never plan with the length of the mp3 files. Add the lines up per chapter.
+   Each chapter must land within 15% of {chapter_seconds:g} seconds and the whole within 8%
    of {duration_seconds:g}. If not, change the script (add, trim or move lines), speak only the
    changed lines again (the same tool, just those lines: it keeps the voice) and measure again -
    two rounds at most.

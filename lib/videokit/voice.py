@@ -287,6 +287,24 @@ def _take_path(line: dict[str, Any], part_id: str, part_count: int, index: int) 
     return f"assets/video/take_{part_id}.mp4"
 
 
+def tight_seconds(recording: Path, work: Path) -> float:
+    """A recording's length once its pauses are tightened: the length the line has in the video
+    (`kit voice` and the take tool cut it the same way). The raw file runs about a fifth longer."""
+    return duration_of(trim(recording, work / f"{recording.stem}.wav"))
+
+
+def lengths(project: Path) -> list[dict[str, Any]]:
+    """Every spoken recording in assets/audio (never the music), raw and tightened, in name order."""
+    work = project / "work" / "kit" / "lengths"
+    rows = []
+    for recording in sorted((project / "assets" / "audio").glob("*.mp3")):
+        if recording.stem == "music":
+            continue
+        rows.append({"id": recording.stem, "raw": round(duration_of(recording), 2),
+                     "seconds": round(tight_seconds(recording, work), 2)})
+    return rows
+
+
 def prepare(project: Path, *, transcribe: Transcribe | None = None, model_size: str = "base") -> dict[str, Any]:
     """Prepare every line of the edit and write work/kit/voice.json. Returns the voice."""
     edit = json.loads((project / "composition" / "edit.json").read_text(encoding="utf-8"))
