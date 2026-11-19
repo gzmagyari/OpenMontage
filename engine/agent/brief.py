@@ -238,13 +238,56 @@ def build_brief(
     style_section = _style_section(style) if profile == "ugc-ad" else ""
     take_rate = _TAKE_RATE[resolution]
     clip_rate = _CLIP_RATE[resolution]
+    look_rule = (
+        "The broadcast look staged into the job IS this video's register: keep it. Restyle only\n"
+        "    `composition/src/look/tokens.ts` where the content truly needs it (the accent colour; never\n"
+        "    the type scale), and never reintroduce chips, pills, cards or word-pop captions from other\n"
+        "    looks." if wide else
+        "Restyle the look that was copied into the job\n"
+        "    (`composition/src/look/tokens.ts` first: colours and type from the brand, then any\n"
+        "    component) so this video does not look like the starter.")
+    grammar_section = "" if not wide else """## How this video looks and cuts (locked: the YouTube register)
+
+This is a YouTube video, not a social ad. Its energy comes from the cut rhythm and the content,
+never from decoration. These rules bind every shot, overlay and transition:
+
+- Straight cuts carry the video (`"enter": "cut"`). Shots run 4-10 seconds; talking-head
+  passages 8-20 seconds. A `fade` (8-12 frames) only separates beats, at most one per beat.
+  NEVER whip, wipe, flash or slide transitions, and nothing may bounce, spring or pulse.
+- The presenter alternates full frame and a closer framing of the SAME take (a modest punch-in,
+  about 8-12% tighter), with the change landing exactly on a cut at a sentence boundary - never
+  a zoom during a sentence.
+- B-roll cuts over continuous narration: the voice never pauses for a visual, and picture
+  changes mid-sentence are wanted. Stills move slowly in ONE direction (a 2-6% push or drift).
+- On-screen text is sparse: at most an opening title (one line, gone within 2 seconds, via the
+  look's Text) and lower-thirds (the look's Tag: the presenter's intro once, key terms of 2-4
+  words at most once per ~20 seconds). NO chips, pills, badges, topic tags, section cards,
+  progress bars, countdowns or end cards - the video ends on the presenter or the subject.
+- The music bed sits deep under the voice (a listener should barely register it) and fades
+  across beat boundaries; no stingers. The voice description reads measured and warm - a person
+  explaining something they love - never an energetic ad read.
+- Structure: the question or the promise is spoken inside the first 10 seconds; 2-4 beats, one
+  idea each; the takeaway closes the video. No call to action of any kind unless the request
+  itself asks for one.
+
+"""
     card = presenter_card(project_dir.name or project)
-    caption_rule = (
-        "8. Word-level captions, burned in: the kit makes them from the script's exact words (rule "
-        "10); they must never collide with other on-screen text."
-        if captions else
-        '8. No captions (the client disabled them): set `"captions": {"enabled": false}` in the edit.'
-    )
+    if wide:
+        caption_rule = (
+            "8. Captions are SUBTITLES here, never word pops: the kit renders them in the broadcast "
+            "look's subtitle style (sentence-level, small, bottom-centre). Set "
+            '`"captions": {"enabled": true, "maxWords": 9}` in the edit and nothing else about them.'
+            if captions else
+            '8. No burned captions (the YouTube default; viewers have CC): set '
+            '`"captions": {"enabled": false}` in the edit.'
+        )
+    else:
+        caption_rule = (
+            "8. Word-level captions, burned in: the kit makes them from the script's exact words (rule "
+            "10); they must never collide with other on-screen text."
+            if captions else
+            '8. No captions (the client disabled them): set `"captions": {"enabled": false}` in the edit.'
+        )
     music_rule = (
         "9. Background music is wanted: generate the bed with tool `fal_lyria_music` ($0.10 a track: "
         "describe genre, mood, instruments and tempo, and give `duration_seconds` = the video's "
@@ -330,9 +373,7 @@ Target: {target_spec}, about {duration_seconds:g} seconds, language: {language}.
     scene-types, hand-author a composition or render with `video_compose`, do this instead.
     The numbered shot list of your plan IS `{project}/composition/edit.json`: the voice lines
     with the exact script, what is on screen in order, every cut pinned to a spoken word, a line
-    or a second, and every overlay. Restyle the look that was copied into the job
-    (`composition/src/look/tokens.ts` first: colours and type from the brand, then any
-    component) so this video does not look like the starter. Never write sequencing, caption,
+    or a second, and every overlay. {look_rule} Never write sequencing, caption,
     transition or clip-playback code and never run Remotion by hand: `kit check`, `kit sheet`
     and `kit render` do that. Write code only for the look and for a scene the kit truly lacks
     (`composition/src/scenes/`). The final video comes from `kit render` (BT.709 limited range,
@@ -353,7 +394,7 @@ Target: {target_spec}, about {duration_seconds:g} seconds, language: {language}.
     re-making it and its clip costs both twice. In the burst these pictures wait for the portrait,
     as the takes do.
 
-## Plan first, then produce
+{grammar_section}## Plan first, then produce
 
 Gather everything the plan needs first (the request, the researched site and its downloaded real
 assets, the reference files) - then write the complete video plan to

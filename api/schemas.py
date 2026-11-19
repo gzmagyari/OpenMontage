@@ -48,7 +48,10 @@ class VideoOptions(BaseModel):
     duration_seconds: float = Field(default=30, ge=10, le=300)
     language: str = Field(default="en", min_length=2, max_length=8)
     max_budget_usd: float | None = Field(default=None, gt=0, le=100)
-    captions: bool = True
+    # Unset means the profile's default: burned word captions ON for the TikTok-format
+    # profiles, OFF for youtube (YouTube has its own CC; the youtube profile renders any
+    # requested captions as subtitles, not word pops).
+    captions: bool | None = None
     music: bool = True
     style: VideoStyle = Field(
         default="promote",
@@ -72,6 +75,8 @@ class VideoOptions(BaseModel):
         if not (low <= self.duration_seconds <= high):
             raise ValueError(
                 f"duration_seconds must be between {low:g} and {high:g} for the {self.profile!r} profile")
+        if self.captions is None:
+            self.captions = self.profile != "youtube"
         return self
 
 

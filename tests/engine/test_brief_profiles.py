@@ -47,9 +47,17 @@ def test_youtube_profile_is_wide_with_its_own_post_rules():
     assert "The opening earns the watch" in brief
     assert "at most 100 characters" in brief  # YouTube title rule
     assert "scroller decides" not in brief
+    # The YouTube register: the grammar section, the broadcast look, subtitle captions.
+    assert "How this video looks and cuts" in brief
+    assert "broadcast look staged into the job" in brief
+    assert "SUBTITLES" in brief  # captions=True renders as subtitles, never word pops
+    no_caps = _build(profile="youtube", duration_seconds=60, captions=False)
+    assert "No burned captions" in no_caps
     # Ad-only machinery stays out, whatever style is passed.
     mention = _build(profile="youtube", duration_seconds=60, style="mention")
     assert "## The style of this video" not in mention
+    # The ugc brief knows nothing of the YouTube register.
+    assert "How this video looks and cuts" not in _build()
 
 
 def test_tiktok_profile_keeps_the_format_but_drops_the_ad_framing():
@@ -96,6 +104,10 @@ def test_video_options_validate_duration_per_profile():
     with pytest.raises(ValueError):
         VideoOptions(duration_seconds=301)
     assert VideoOptions().profile == "ugc-ad" and VideoOptions().resolution == "768p"
+    # Captions default per profile: on for the TikTok formats, off for youtube.
+    assert VideoOptions().captions is True
+    assert VideoOptions(profile="youtube", duration_seconds=60).captions is False
+    assert VideoOptions(profile="youtube", duration_seconds=60, captions=True).captions is True
 
 
 def test_reference_roles_accept_footage():

@@ -438,7 +438,7 @@ async def _write_provider_menu(project_dir: Path, warn: Any) -> None:
         warn(f"provider-menu preflight file skipped: {exc}")
 
 
-def _stage_composition_workspace(project_dir: Path, warn: Any) -> None:
+def _stage_composition_workspace(project_dir: Path, warn: Any, profile: str = "ugc-ad") -> None:
     """The video kit's workspace (lib.videokit.stage): the entry file, an empty scene
     registry, an edit skeleton and a copy of the default starter look, which the director
     restyles for the video. Structure and a starting point, never a finished video. Skipped
@@ -449,9 +449,11 @@ def _stage_composition_workspace(project_dir: Path, warn: Any) -> None:
         return
     try:
         from lib.videokit import REPO_ROOT
-        from lib.videokit.stage import stage_workspace
+        from lib.videokit.stage import DEFAULT_LOOK, stage_workspace
 
-        stage_workspace(project_dir)
+        # The youtube profile starts from the broadcast look (the YouTube register:
+        # subtitles, lower-thirds, no chips); everything else keeps the default starter.
+        stage_workspace(project_dir, look="broadcast" if profile == "youtube" else DEFAULT_LOOK)
         # Only worth a warning when there was something to link (no symlink rights).
         if (REPO_ROOT / "remotion-composer" / "node_modules").exists() and not (comp / "node_modules").exists():
             warn("composition workspace: node_modules link skipped")
@@ -477,7 +479,7 @@ async def _run_agent_job(ctx: JobContext, *, prompt: str, project_dir: Path,
     (agent_dir / "project_dir.txt").write_text(str(project_dir), encoding="utf-8")
     if not resume:
         await _write_provider_menu(project_dir, ctx.warn)
-        _stage_composition_workspace(project_dir, ctx.warn)
+        _stage_composition_workspace(project_dir, ctx.warn, profile=profile)
     stages = StageTracker()
     model = getattr(settings, "agent_model", "claude-haiku-5-5")
     effort = getattr(settings, "agent_effort", None)
