@@ -239,43 +239,67 @@ def build_brief(
     take_rate = _TAKE_RATE[resolution]
     clip_rate = _CLIP_RATE[resolution]
     look_rule = (
-        "The broadcast look staged into the job IS this video's register: keep it. Restyle only\n"
-        "    `composition/src/look/tokens.ts` where the content truly needs it (the accent colour; never\n"
-        "    the type scale), and never reintroduce chips, pills, cards or word-pop captions from other\n"
-        "    looks." if wide else
+        "The creator look staged into the job IS this video's register: keep it. Restyle only\n"
+        "    `composition/src/look/tokens.ts` where the content truly needs it (the marker colour for\n"
+        "    the topic or brand; never the type scale), and never bring in word-pop captions from\n"
+        "    other looks." if wide else
         "Restyle the look that was copied into the job\n"
         "    (`composition/src/look/tokens.ts` first: colours and type from the brand, then any\n"
         "    component) so this video does not look like the starter.")
-    grammar_section = "" if not wide else """## How this video looks and cuts (locked: the YouTube register)
+    grammar_section = "" if not wide else """## How this video is edited (locked: the creator register)
 
-This is a YouTube video, not a social ad. Its energy comes from the cut rhythm and the content,
-never from decoration. These rules bind every shot, overlay and transition:
+This is a modern high-energy YouTube video - the register of the big tech and self-improvement
+channels. The craft rules below are measured from real videos that hold millions of viewers, and
+they bind every shot, overlay and transition:
 
-- Straight cuts carry the video (`"enter": "cut"`). Shots run 4-10 seconds; talking-head
-  passages 8-20 seconds. A `fade` (8-12 frames) only separates beats, at most one per beat.
-  NEVER whip, wipe, flash or slide transitions, and nothing may bounce, spring or pulse.
-- The presenter alternates full frame and a closer framing of the SAME take (a modest punch-in,
-  about 8-12% tighter), with the change landing exactly on a cut at a sentence boundary - never
-  a zoom during a sentence.
-- B-roll cuts over continuous narration: the voice never pauses for a visual, and picture
-  changes mid-sentence are wanted. Stills move slowly in ONE direction (a 2-6% push or drift).
-- On-screen text is sparse: at most an opening title (one line, gone within 2 seconds, via the
-  look's Text) and lower-thirds (the look's Tag: the presenter's intro once, key terms of 2-4
-  words at most once per ~20 seconds). NO chips, pills, badges, topic tags, section cards,
-  progress bars, countdowns or end cards - the video ends on the presenter or the subject.
-- The music bed sits deep under the voice (a listener should barely register it) and fades
-  across beat boundaries; no stingers. The voice description reads measured and warm - a person
-  explaining something they love - never an energetic ad read.
-- Structure: the question or the promise is spoken inside the first 10 seconds; 2-4 beats, one
-  idea each; the takeaway closes the video. No call to action of any kind unless the request
-  itself asks for one.
+- SOMETHING CHANGES EVERY FEW SECONDS. A visual event (a cut, a list item arriving, a zoom step,
+  a sticker popping in, a highlight advancing) lands at least every 3 seconds; the frame NEVER
+  holds still for 8. Plan the beats so each spoken sentence has its visual answer.
+- THE HOOK OPENS THE VIDEO. The first 10-15 seconds are the video's best moments cut fast - the
+  most striking visuals you will make, pulled forward - while the voice says exactly what the
+  viewer gets and why to stay. Produce the body first, then cut the hook from its best material.
+  For a list video, follow the hook with a numbered agenda that builds as it is spoken
+  (`{"scene": "ListReveal", "props": {"items": [...], "numbered": true, "at": ["<word>", ...]}}`).
+- THE BODY ROTATES between states, changing at least every 60-90 seconds and usually faster:
+  (a) the presenter full frame, talking with energy;
+  (b) content full frame with the presenter as a corner avatar - the SAME lip-synced take of
+      that passage, shown small: `{"layout": {"type": "pip", "base": {"image": ...} or
+      {"video": ...}, "inset": {"take": "<id>"}, "corner": "bottom-right", "size": 0.26}}`.
+      The presenter's takes cover the narration continuously, so every passage can show full
+      frame or corner;
+  (c) a fast montage: 3-6 shots of 0.15-0.4 seconds each (`"for": 0.2, "enter": "cut"`) as an
+      energy burst or a joke.
+- THE PUNCH-IN marks the line that matters, about once a minute: cut to the SAME take tighter
+  (`{"take": "<id>", "start": <seconds into it>, "motion": {"type": "hold", "to": 1.12}}`) and
+  STOP the music under that line (`"music": {..., "dips": [{"from": <s>, "to": <s>}]}`), back
+  on the next cut. Never zoom during a sentence; the step lands on the cut.
+- SCREENSHOTS AND QUOTES are never static: show them with `ScreenDemo` and 2-4 steps (zoom,
+  focus, a highlight box arriving on the words being read). Attribute real footage or
+  screenshots with a small note where honesty needs it.
+- STICKERS carry mentions and jokes: when a thing, product or reaction is named, pop a labelled
+  card beside the speaker (an overlay `{"scene": "Sticker", "props": {"image": "refs/<f>.png",
+  "label": "...", "slot": 0}}`; slots 0-2 stack). Reaction stickers are GENERATED stills of
+  this video's own presenter (the portrait edit chain: shocked, facepalm, delighted) - never a
+  real meme, logo or third-party picture.
+- TEXT ON SCREEN is a device, not a subtitle: a `KineticText` statement beat for the claim that
+  deserves its own card, a chunky lower-third (the look's Tag) for the presenter's intro and
+  for step names. Big, few words, gone fast.
+- MUSIC DRIVES: a bed with real energy, ducked under the voice, STOPPED for punch-ins and the
+  odd deadpan beat, back with the next cut. The voice reads like a creator talking to camera -
+  quick, warm, direct - never an announcer and never a documentary hush.
+- HUMOUR IS WELCOME where the content earns it: a flash montage as a punchline, a reaction
+  sticker, a dry beat with the music out. Keep it inside this video's own generated material.
+- The presenter may appear in different settings matching the talk (made from the portrait with
+  the edit chain, rule 11) - a situation change is a strong visual event.
+- The video ends on the payoff or a last line to camera; no end card, and no call to action
+  unless the request itself asks for one.
 
 """
     card = presenter_card(project_dir.name or project)
     if wide:
         caption_rule = (
-            "8. Captions are SUBTITLES here, never word pops: the kit renders them in the broadcast "
-            "look's subtitle style (sentence-level, small, bottom-centre). Set "
+            "8. Captions are SUBTITLES here, never word pops: the kit renders them in the look's "
+            "subtitle style (sentence-level, bold, bottom-centre). Set "
             '`"captions": {"enabled": true, "maxWords": 9}` in the edit and nothing else about them.'
             if captions else
             '8. No burned captions (the YouTube default; viewers have CC): set '

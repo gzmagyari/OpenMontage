@@ -48,8 +48,9 @@ def test_youtube_profile_is_wide_with_its_own_post_rules():
     assert "at most 100 characters" in brief  # YouTube title rule
     assert "scroller decides" not in brief
     # The YouTube register: the grammar section, the broadcast look, subtitle captions.
-    assert "How this video looks and cuts" in brief
-    assert "broadcast look staged into the job" in brief
+    assert "How this video is edited" in brief and "creator register" in brief
+    assert "creator look staged into the job" in brief
+    assert '"type": "pip"' in brief and '"dips"' in brief and "Sticker" in brief
     assert "SUBTITLES" in brief  # captions=True renders as subtitles, never word pops
     no_caps = _build(profile="youtube", duration_seconds=60, captions=False)
     assert "No burned captions" in no_caps
@@ -57,7 +58,7 @@ def test_youtube_profile_is_wide_with_its_own_post_rules():
     mention = _build(profile="youtube", duration_seconds=60, style="mention")
     assert "## The style of this video" not in mention
     # The ugc brief knows nothing of the YouTube register.
-    assert "How this video looks and cuts" not in _build()
+    assert "creator register" not in _build()
 
 
 def test_tiktok_profile_keeps_the_format_but_drops_the_ad_framing():

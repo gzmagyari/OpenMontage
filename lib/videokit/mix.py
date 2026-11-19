@@ -46,13 +46,36 @@ def build(project: Path, *, total_seconds: float | None = None) -> dict[str, Any
         source = project / str(music["file"])
         if not source.is_file():
             raise MixError(f"the music file {music['file']} does not exist yet")
+        filters = []
         if total_seconds:
             fade = min(float(music.get("fade_out", 1.2)), total_seconds / 3)
+            filters.append(f"afade=t=out:st={max(0.0, total_seconds - fade):.3f}:d={fade:.3f}")
+        # Dips: moments the bed drops out (or down) for emphasis - the creator-video
+        # "music stops for the line that matters". Each: {"from": s, "to": s, "level": 0..1
+        # (default 0 = silent)}. A short 60 ms ramp at each edge keeps it click-free while
+        # still reading as a stop.
+        for index, dip in enumerate((music.get("dips") or [])[:12]):
+            try:
+                start, end = float(dip["from"]), float(dip["to"])
+                level = min(1.0, max(0.0, float(dip.get("level", 0.0))))
+            except (KeyError, TypeError, ValueError):
+                raise MixError(f'music.dips[{index}] needs numeric "from" and "to" (seconds)')
+            if end <= start:
+                raise MixError(f'music.dips[{index}]: "to" must be after "from"')
+            ramp = 0.06
+            expr = (f"if(lt(t,{start:.3f}),1,"
+                    f"if(lt(t,{start + ramp:.3f}),1-(1-{level:.3f})*(t-{start:.3f})/{ramp},"
+                    f"if(lt(t,{end:.3f}),{level:.3f},"
+                    f"if(lt(t,{end + ramp:.3f}),{level:.3f}+(1-{level:.3f})*(t-{end:.3f})/{ramp},1))))")
+            filters.append(f"volume=volume='{expr}':eval=frame")
+        if filters:
             cut = work / "music_cut.wav"
             cut.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(source), "-t", f"{total_seconds:.3f}",
-                            "-af", f"afade=t=out:st={max(0.0, total_seconds - fade):.3f}:d={fade:.3f}", "-ar", "48000", str(cut)],
-                           check=True, timeout=180)
+            command = ["ffmpeg", "-y", "-v", "error", "-i", str(source)]
+            if total_seconds:
+                command += ["-t", f"{total_seconds:.3f}"]
+            command += ["-af", ",".join(filters), "-ar", "48000", str(cut)]
+            subprocess.run(command, check=True, timeout=180)
             source = cut
         # Under a voice the bed sits low; on its own it IS the soundtrack.
         tracks.append({"path": str(source), "role": "music", "volume": float(music.get("volume", 0.3 if spoken else 0.9))})

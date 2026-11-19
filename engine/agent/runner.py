@@ -451,9 +451,10 @@ def _stage_composition_workspace(project_dir: Path, warn: Any, profile: str = "u
         from lib.videokit import REPO_ROOT
         from lib.videokit.stage import DEFAULT_LOOK, stage_workspace
 
-        # The youtube profile starts from the broadcast look (the YouTube register:
-        # subtitles, lower-thirds, no chips); everything else keeps the default starter.
-        stage_workspace(project_dir, look="broadcast" if profile == "youtube" else DEFAULT_LOOK)
+        # The youtube profile starts from the creator look (the high-energy YouTube
+        # register, owner 2026-11-19; "broadcast" remains the calm option a brief can
+        # restage); everything else keeps the default starter.
+        stage_workspace(project_dir, look="creator" if profile == "youtube" else DEFAULT_LOOK)
         # Only worth a warning when there was something to link (no symlink rights).
         if (REPO_ROOT / "remotion-composer" / "node_modules").exists() and not (comp / "node_modules").exists():
             warn("composition workspace: node_modules link skipped")

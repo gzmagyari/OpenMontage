@@ -34,7 +34,7 @@ work/kit/            voice.json, check.json, sheet.jpg, the bundle (all generate
 | `kit voice` | After the lines are spoken: tighten each recording, time every word of the script, split a line that is too long for one take, lay the lines end to end. |
 | `kit check [--draft]` | Check the edit, the timeline and the look. `--draft` accepts files that are still generating and scenes that are not written yet. |
 | `kit sheet [--draft]` | One sheet of the telling frames (about 8 s), plus layout findings measured in the browser. |
-| `kit mix` | The soundtrack: voice on the spine, music under it (or the music alone when there is no voice), cut to the video's length and faded out, -14 LUFS. Run it again after anything that changes the video's length, the voice or the music. |
+| `kit mix` | The soundtrack: voice on the spine, music under it (or the music alone when there is no voice), cut to the video's length and faded out, -14 LUFS. The edit's `music` may carry `"dips": [{"from", "to", "level"}]` - seconds where the bed drops to `level` (default 0, a full stop) and comes back, for emphasis beats. Run it again after anything that changes the video's length, the voice or the music. |
 | `kit render [--name NAME]` | The final video in `exports/`, tagged BT.709, verified. Refuses while anything is missing, the soundtrack included. |
 | `kit cover [--at SECONDS]` | One frame of the finished video as `exports/cover.jpg`, at full size: the picture the video is posted with. Pick the second from the sheet (a clear face, readable words). Run it again after a render that changes that frame. |
 
@@ -172,8 +172,8 @@ families for scripts beyond Latin (captions in any script fall back to them by t
 
 ## Ready-made scenes
 
-Each fills the frame as a main item; `ListReveal`, `QuoteCard` and `StatCount` also work as
-overlays (`{"scene": "...", "zone": "upper"}` over footage). `backdrop` is a colour, the path
+Each fills the frame as a main item; `ListReveal`, `QuoteCard`, `StatCount` and `Sticker` also
+work as overlays (`{"scene": "...", "zone": "upper"}` over footage). `backdrop` is a colour, the path
 of a picture or clip, or `{"image" | "video" | "color", "blur", "dim"}`.
 
 `BeforeAfter` - two pictures and a divider that wipes from one to the other. Props: `pair`
@@ -204,6 +204,11 @@ content.
 
 `StatCount` - a number that counts up. Props: `value`, `prefix`, `suffix`, `decimals`,
 `label`, `seconds`.
+
+`Sticker` - a labelled picture card that pops in beside the speaker when a thing is
+mentioned (best as an overlay). Props: `image`; `label`; `side` (`left` | `right`);
+`slot` (0, 1, 2 stack down the side); `rotate` (degrees); `size` (fraction of the
+frame width, default 0.21).
 
 ## Your own scenes
 

@@ -9,6 +9,7 @@ import {ListReveal} from './ListReveal.tsx';
 import {QuoteCard} from './QuoteCard.tsx';
 import {ScreenDemo} from './ScreenDemo.tsx';
 import {StatCount} from './StatCount.tsx';
+import {Sticker} from './Sticker.tsx';
 
 export {Backdrop} from './Backdrop.tsx';
 export type {BackdropSpec} from './Backdrop.tsx';
@@ -20,6 +21,8 @@ export {QuoteCard} from './QuoteCard.tsx';
 export {ScreenDemo} from './ScreenDemo.tsx';
 export type {DemoStep} from './ScreenDemo.tsx';
 export {StatCount} from './StatCount.tsx';
+export {Sticker} from './Sticker.tsx';
+export type {StickerProps} from './Sticker.tsx';
 
 // Keep in step with BUILTIN_SCENES in engine/types.ts (a test compares the two).
-export const builtinScenes: SceneRegistry = {BeforeAfter, KineticText, ListReveal, QuoteCard, ScreenDemo, StatCount};
+export const builtinScenes: SceneRegistry = {BeforeAfter, KineticText, ListReveal, QuoteCard, ScreenDemo, StatCount, Sticker};
