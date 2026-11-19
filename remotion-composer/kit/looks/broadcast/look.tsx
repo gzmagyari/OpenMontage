@@ -64,6 +64,7 @@ export const Chip: React.FC<{label: string; dot?: string; style?: React.CSSPrope
 
 const Tag: React.FC<TagProps> = ({text, props, zone, frames}) => {
   const frame = useCurrentFrame();
+  const {height} = useVideoConfig();
   const u = useUnit();
   const p = useEnter(0, 7);
   const out = frame > frames ? clamp01((frame - frames) / 6) : 0;
@@ -74,7 +75,9 @@ const Tag: React.FC<TagProps> = ({text, props, zone, frames}) => {
         style={{
           position: 'absolute',
           left: zone.x + 24 * u,
-          top: zone.y + zone.h - (56 + 26 * lines.length) * u,
+          // A lower third lives at the bottom of the FRAME, whatever zone the engine
+          // hands tags by default; subtitles sit centre, this sits left, no collision.
+          top: height - (96 + 44 * lines.length) * u,
           display: 'flex',
           alignItems: 'stretch',
           gap: 16 * u,
