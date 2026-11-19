@@ -98,10 +98,13 @@ async def create_video(request: Request):
     ensure_assets_exist(request, video.references)
     key = request.headers.get("idempotency-key") or video.idempotency_key
     payload = video.model_dump(mode="json", exclude={"idempotency_key", "draft"})
+    from engine.agent.series import wants_segments
+
+    kind = JobKind.SERIES if wants_segments(payload.get("options") or {}) else JobKind.VIDEO
     if video.draft:
-        job, created = request.app.state.manager.create_draft(JobKind.VIDEO, payload, idempotency_key=key)
+        job, created = request.app.state.manager.create_draft(kind, payload, idempotency_key=key)
     else:
-        job, created = request.app.state.manager.submit(JobKind.VIDEO, payload, idempotency_key=key)
+        job, created = request.app.state.manager.submit(kind, payload, idempotency_key=key)
     return JSONResponse(
         job.public(base_url(request)),
         status_code=202 if created else 200,

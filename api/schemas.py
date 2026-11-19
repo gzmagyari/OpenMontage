@@ -64,6 +64,15 @@ class VideoOptions(BaseModel):
         description="What kind of video this is. 'ugc-ad' is the TikTok ad recipe (the default). "
                     "'tiktok' is a 9:16 video driven by the prompt's content, with no ad framing. "
                     "'youtube' is a wide 16:9 video (30-300 seconds).")
+    segmented: Literal["auto", "on", "off"] = Field(
+        default="auto",
+        description="Whether the video is made as chapters in parallel and then joined. 'auto' does "
+                    "so only for the youtube profile above 90 seconds; 'on' and 'off' force it.")
+    chapter_seconds: float = Field(default=60, ge=30, le=120,
+                                   description="About how long each chapter of a segmented video is.")
+    max_parallel_chapters: int | None = Field(
+        default=None, ge=1, le=50,
+        description="At most this many chapters at once. Unset: every chapter at once.")
     resolution: VideoResolution = Field(
         default="768p",
         description="The generation tier for takes and clips, and the canvas that goes with it. "
@@ -77,6 +86,8 @@ class VideoOptions(BaseModel):
                 f"duration_seconds must be between {low:g} and {high:g} for the {self.profile!r} profile")
         if self.captions is None:
             self.captions = self.profile != "youtube"
+        if self.segmented == "on" and self.profile != "youtube":
+            raise ValueError("segmented production is for the youtube profile only")
         return self
 
 

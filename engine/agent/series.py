@@ -1,0 +1,522 @@
+"""A long video made as chapters in parallel, then joined (JobKind.SERIES).
+
+One director session is sequential in its thinking, and that thinking grows with the number
+of shots: a 55 s video took 8.5 minutes with a paid tool running during only 116 s of them
+(job_0a3ec114161bd2f2, 2026-11-19). So a long video is made in three stages:
+
+1. PLAN - one director (the showrunner) decides what must be the same across the whole
+   video: the script split into chapters, the presenter portrait, the voice (every line
+   spoken in one call), the look, the music bed. No footage.
+2. CHAPTERS - one ordinary video job per chapter, all started at once by this runner (a
+   director that is merely allowed to delegate never does), each seeded with the plan's
+   portrait, voice, recordings and look. The wall time is the slowest chapter.
+3. JOIN - the chapter videos in order, one music bed under the joined voice with every
+   chapter's music stops moved to their place, loudness, cover, post text, one cost ledger.
+
+Plan: MultiSaaS-batch/tikvid/plans/dev_plans/openmontage_segmented_production.md.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import math
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from engine.agent.brief import build_plan_brief, clean_resolution
+from engine.jobs.context import JobContext, JobFailed
+from engine.jobs.models import JobKind, JobStatus
+
+log = logging.getLogger(__name__)
+
+AUTO_SEGMENT_ABOVE_SECONDS = 90.0
+DEFAULT_CHAPTER_SECONDS = 60.0
+# Speech runs about 2.5 words a second, about 6 characters a word.
+_CHARACTERS_PER_SECOND = 15.0
+_PRESENTER_REF = "01_presenter_portrait.png"
+_STATE = Path("artifacts") / "series_state.json"
+
+
+def wants_segments(options: dict[str, Any]) -> bool:
+    """Whether a video request is made in chapters: `segmented` "on" always, "off" never,
+    "auto" (the default) only for the youtube profile above 90 seconds. An ad never is."""
+    mode = str(options.get("segmented") or "auto").lower()
+    if options.get("chapter"):
+        return False  # a chapter is never split again
+    if mode == "on":
+        return True
+    if mode == "off":
+        return False
+    return (options.get("profile") == "youtube"
+            and float(options.get("duration_seconds") or 0) > AUTO_SEGMENT_ABOVE_SECONDS)
+
+
+def chapter_count(total_seconds: float, chapter_seconds: float) -> int:
+    return max(2, int(round(float(total_seconds) / max(20.0, float(chapter_seconds)))))
+
+
+# -- the voice pre-check ----------------------------------------------------------------
+def voice_preflight(total_seconds: float) -> dict[str, Any]:
+    """Before anything is spent: can the ElevenLabs account carry this video's voice?
+    Characters left against what the whole script needs (with a margin for lines spoken
+    again), a voice creation left this month, and a saved-voice slot that is free or ours to
+    replace. Raises JobFailed in plain words; a chaptered video is never made on a stock voice."""
+    from lib import eleven_voices as voices
+    from tools.audio.voiceover_tts import VoiceoverTTS
+
+    key = voices.api_key()
+    if not key:
+        raise JobFailed("voice_unavailable", "This server has no ElevenLabs key, and a chaptered video "
+                                             "needs its own designed voice. Nothing was spent.")
+    try:
+        left = voices.room(voices.account(key))
+    except voices.ElevenError as exc:
+        raise JobFailed("voice_unavailable", "The ElevenLabs account could not be read to check it can carry "
+                                             f"this video's voice ({exc}). Nothing was spent.", retryable=True)
+    rate = VoiceoverTTS.MODELS[VoiceoverTTS.DEFAULT_MODEL][1]
+    characters = float(total_seconds) * _CHARACTERS_PER_SECOND
+    needed = 1000 + math.ceil(characters * rate * 1.3)
+    problems = []
+    if left.get("characters") is not None and left["characters"] < needed:
+        problems.append(f"{left['characters']} characters are left and this video needs about {needed}")
+    if left.get("creations") is not None and left["creations"] <= 0:
+        problems.append("this month's voice creations are used up")
+    if left.get("slots") is not None and left["slots"] <= 0:
+        try:
+            replaceable = bool(voices.ours(key))
+        except voices.ElevenError:
+            replaceable = False
+        if not replaceable:
+            problems.append("no saved-voice slot is free and none of ours can be replaced")
+    if problems:
+        raise JobFailed("voice_unavailable", "The ElevenLabs account cannot carry this video's voice: "
+                        + "; ".join(problems) + ". Nothing was spent.")
+    return {"needed": needed, **left}
+
+
+# -- reading the plan -------------------------------------------------------------------
+def _media_seconds(path: Path) -> float | None:
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            capture_output=True, text=True, timeout=60)
+        return float(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
+    except Exception:
+        return None
+
+
+def read_series(project_dir: Path) -> list[dict[str, Any]]:
+    """The plan's chapters, checked: every chapter has lines, every line an id, its words and
+    its recording. Returns the chapters with `seconds` (the length of their recordings),
+    `prev_last` and `next_first` filled in. Raises JobFailed when the plan cannot be used."""
+    path = project_dir / "artifacts" / "series.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise JobFailed("plan_invalid", f"The plan (artifacts/series.json) is missing or unreadable: {exc}",
+                        retryable=True)
+    chapters = data.get("chapters") if isinstance(data, dict) else None
+    if not isinstance(chapters, list) or len(chapters) < 2:
+        raise JobFailed("plan_invalid", "The plan has fewer than two chapters.", retryable=True)
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for index, chapter in enumerate(chapters, start=1):
+        lines = chapter.get("lines") if isinstance(chapter, dict) else None
+        if not isinstance(lines, list) or not lines:
+            raise JobFailed("plan_invalid", f"Chapter {index} of the plan has no lines.", retryable=True)
+        seconds, clean = 0.0, []
+        for line in lines:
+            line_id, text = str(line.get("id") or "").strip(), str(line.get("text") or "").strip()
+            if not line_id or not text or line_id in seen:
+                raise JobFailed("plan_invalid", f"Chapter {index} has a line without a unique id or without words.",
+                                retryable=True)
+            seen.add(line_id)
+            audio = project_dir / "assets" / "audio" / f"{line_id}.mp3"
+            length = _media_seconds(audio) if audio.is_file() else None
+            if not length:
+                raise JobFailed("plan_invalid", f"Line {line_id} of chapter {index} has no recording.", retryable=True)
+            seconds += length
+            clean.append({"id": line_id, "text": text})
+        out.append({"index": index, "title": str(chapter.get("title") or f"Chapter {index}"),
+                    "note": str(chapter.get("note") or ""), "lines": clean, "seconds": round(seconds, 2)})
+    for position, chapter in enumerate(out):
+        chapter["count"] = len(out)
+        chapter["role"] = "opening" if position == 0 else "closing" if position == len(out) - 1 else "middle"
+        chapter["prev_last"] = out[position - 1]["lines"][-1]["text"] if position else ""
+        chapter["next_first"] = out[position + 1]["lines"][0]["text"] if position < len(out) - 1 else ""
+    return out
+
+
+def check_voice(project_dir: Path) -> dict[str, Any]:
+    """The plan's voice must be the video's own (designed), never a stock voice."""
+    try:
+        record = json.loads((project_dir / "artifacts" / "voice.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = {}
+    kind = str(record.get("kind") or "")
+    if kind not in ("saved", "recording"):
+        raise JobFailed("voice_unavailable", "The plan's lines were not spoken in a voice designed for this video "
+                        f"(the voice on record is {kind or 'missing'}), and a chaptered video is never made on a "
+                        "stock voice. No chapter was started.")
+    return record
+
+
+# -- seeding a chapter's project --------------------------------------------------------
+def seed_chapter(parent: Path, child: Path, chapter: dict[str, Any]) -> None:
+    """What a chapter's director finds before it starts: the presenter, the voice and its own
+    recordings, the look, and the plan's research files."""
+    refs = child / "refs"
+    refs.mkdir(parents=True, exist_ok=True)
+    portrait = parent / "assets" / "images" / "portrait.png"
+    if portrait.is_file():
+        shutil.copy2(portrait, refs / _PRESENTER_REF)
+    for extra in sorted((parent / "refs").glob("*")) if (parent / "refs").is_dir() else []:
+        if extra.is_file() and not (refs / extra.name).exists():
+            shutil.copy2(extra, refs / extra.name)
+    (child / "artifacts").mkdir(parents=True, exist_ok=True)
+    voice = parent / "artifacts" / "voice.json"
+    if voice.is_file():
+        shutil.copy2(voice, child / "artifacts" / "voice.json")
+    audio = child / "assets" / "audio"
+    audio.mkdir(parents=True, exist_ok=True)
+    for line in chapter["lines"]:
+        shutil.copy2(parent / "assets" / "audio" / f"{line['id']}.mp3", audio / f"{line['id']}.mp3")
+    tokens = parent / "composition" / "src" / "look" / "tokens.ts"
+    if tokens.is_file():
+        (child / "shared").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(tokens, child / "shared" / "tokens.ts")
+
+
+def seeded_references(refs_dir: Path) -> list[dict[str, Any]]:
+    """A chapter's reference files as the brief lists them (they were copied in, not uploaded)."""
+    out = []
+    for path in sorted(refs_dir.glob("*")) if refs_dir.is_dir() else []:
+        if not path.is_file():
+            continue
+        if path.name == _PRESENTER_REF:
+            out.append({"path": str(path), "role": "presenter",
+                        "label": "the video's one presenter: every take and every picture of them comes from this portrait"})
+        else:
+            out.append({"path": str(path), "role": "reference", "label": "from the plan's research"})
+    return out
+
+
+def chapter_request(parent_request: dict[str, Any], chapter: dict[str, Any], budget_usd: float) -> dict[str, Any]:
+    options = dict(parent_request.get("options") or {})
+    seconds = min(300.0, max(30.0, float(chapter["seconds"])))
+    options.update(profile="youtube", duration_seconds=round(seconds, 1), music=False, segmented="off",
+                   max_budget_usd=round(float(budget_usd), 2), chapter=chapter)
+    options.pop("max_parallel_chapters", None)
+    return {"prompt": parent_request.get("prompt") or "", "references": [], "options": options}
+
+
+# -- the join ---------------------------------------------------------------------------
+def chapter_dips(edit_path: Path, offset: float) -> list[dict[str, float]]:
+    """A chapter's music stops, moved to their place on the joined timeline."""
+    try:
+        edit = json.loads(edit_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out = []
+    for dip in ((edit.get("music") or {}).get("dips") or []):
+        try:
+            start, end = float(dip["from"]), float(dip["to"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if end > start >= 0:
+            moved = {"from": round(start + offset, 3), "to": round(end + offset, 3)}
+            if "level" in dip:
+                moved["level"] = dip["level"]
+            out.append(moved)
+    return out
+
+
+def join_chapters(videos: list[Path], edits: list[Path], music: Path | None, work: Path, output: Path) -> dict[str, Any]:
+    """The chapter videos in order with ONE soundtrack: the joined voice, the music bed under
+    it (ducked, with every chapter's stops in place), at the kit's loudness."""
+    from lib.videokit.mix import TARGET_LUFS, music_filters
+    from tools.audio.audio_mixer import AudioMixer
+
+    work.mkdir(parents=True, exist_ok=True)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    lengths = []
+    for video in videos:
+        seconds = _media_seconds(video)
+        if not seconds:
+            raise JobFailed("join_failed", f"A chapter's video cannot be read ({video.name}).", retryable=True)
+        lengths.append(seconds)
+    picture, voice = work / "joined_picture.mp4", work / "joined_voice.wav"
+    command = ["ffmpeg", "-y", "-v", "error"]
+    for video in videos:
+        command += ["-i", str(video)]
+    graph = "".join(f"[{i}:v:0][{i}:a:0]" for i in range(len(videos))) + f"concat=n={len(videos)}:v=1:a=1[v][a]"
+    command += ["-filter_complex", graph,
+                "-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p",
+                "-r", "30", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                "-color_range", "tv", "-an", str(picture),
+                "-map", "[a]", "-ar", "48000", "-ac", "2", str(voice)]
+    subprocess.run(command, check=True, timeout=1800)
+    total = _media_seconds(picture) or sum(lengths)
+
+    dips, offset = [], 0.0
+    for edit, seconds in zip(edits, lengths):
+        dips += chapter_dips(edit, offset)
+        offset += seconds
+
+    tracks: list[dict[str, Any]] = [{"path": str(voice), "role": "speech", "start_seconds": 0.0}]
+    if music is not None and music.is_file():
+        bed = work / "music_bed.wav"
+        filters = music_filters(total, 1.5, dips, limit=400)
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-stream_loop", "-1", "-i", str(music), "-t", f"{total:.3f}",
+                        "-af", ",".join(filters), "-ar", "48000", str(bed)], check=True, timeout=600)
+        tracks.append({"path": str(bed), "role": "music", "volume": 0.3})
+    mix = work / "joined_mix.wav"
+    result = AudioMixer().execute({"operation": "full_mix", "tracks": tracks,
+                                   "ducking": {"enabled": len(tracks) > 1}, "normalize": True,
+                                   "loudnorm_target": TARGET_LUFS, "output_path": str(mix),
+                                   "target_duration": float(total)})
+    if not result.success:
+        raise JobFailed("join_failed", f"The joined soundtrack could not be mixed: {result.error}", retryable=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(picture), "-i", str(mix), "-map", "0:v:0", "-map", "1:a:0",
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", str(output)],
+                   check=True, timeout=600)
+    return {"seconds": round(total, 2), "chapter_seconds": [round(s, 2) for s in lengths],
+            "music_stops": len(dips), "music": bool(len(tracks) > 1)}
+
+
+def seam_sheet(video: Path, seams: list[float], output: Path) -> bool:
+    """One picture with the frame just before and just after every seam, for the operator."""
+    try:
+        frames = []
+        for index, at in enumerate(seams):
+            for side, t in (("a", max(0.0, at - 0.25)), ("b", at + 0.25)):
+                frame = output.parent / f".seam_{index}{side}.jpg"
+                subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1",
+                                "-vf", "scale=480:-1", str(frame)], check=True, timeout=120)
+                frames.append(frame)
+        if not frames:
+            return False
+        command = ["ffmpeg", "-y", "-v", "error"]
+        for frame in frames:
+            command += ["-i", str(frame)]
+        rows = len(seams)
+        command += ["-filter_complex", f"xstack=inputs={len(frames)}:layout="
+                    + "|".join(f"{(i % 2) * 480}_{(i // 2) * 270}" for i in range(len(frames))), str(output)]
+        subprocess.run(command, check=True, timeout=120)
+        for frame in frames:
+            frame.unlink(missing_ok=True)
+        return rows > 0
+    except Exception as exc:
+        log.warning("seam sheet skipped: %s", exc)
+        return False
+
+
+# -- the runner -------------------------------------------------------------------------
+def _load_state(project_dir: Path) -> dict[str, Any]:
+    try:
+        return json.loads((project_dir / _STATE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_state(project_dir: Path, state: dict[str, Any]) -> None:
+    path = project_dir / _STATE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, indent=1), encoding="utf-8")
+
+
+async def run_series(ctx: JobContext) -> dict[str, Any]:
+    from engine.agent import runner as R
+
+    manager = getattr(ctx.services, "manager", None) if ctx.services else None
+    if manager is None:
+        raise JobFailed("internal_error", "The job manager is not available to the series runner.")
+    request = ctx.job.request
+    options = request.get("options") or {}
+    total = float(options.get("duration_seconds") or 120)
+    chapter_seconds = float(options.get("chapter_seconds") or DEFAULT_CHAPTER_SECONDS)
+    count = chapter_count(total, chapter_seconds)
+    language = str(options.get("language") or "en")
+    music = bool(options.get("music", True))
+    resolution = clean_resolution(options.get("resolution"))
+    project_dir = ctx.project_dir
+    refs_dir = project_dir / "refs"
+    refs_dir.mkdir(parents=True, exist_ok=True)
+    state = _load_state(project_dir)
+
+    # ---- stage 1: the plan ------------------------------------------------------------
+    if not state.get("planned"):
+        ctx.set_stage("planning", "checking the voice account", progress=2)
+        await asyncio.to_thread(voice_preflight, total)
+        references = await R._resolve_references(ctx, refs_dir)
+        await R._check_video_references(references)
+        (project_dir / ".job.json").write_text(
+            json.dumps({"profile": "youtube", "resolution": resolution}), encoding="utf-8")
+        plan_budget = round(min(2.0, max(0.75, ctx.max_budget_usd * 0.15)), 2)
+        brief = build_plan_brief(prompt=request.get("prompt", ""), references=references,
+                                 project_dir=project_dir, budget_usd=plan_budget, duration_seconds=total,
+                                 chapter_seconds=round(total / count, 1), chapters=count,
+                                 language=language, music=music)
+        agent_dir = ctx.job_dir / "agent"
+        agent_dir.mkdir(parents=True, exist_ok=True)
+        (agent_dir / "brief.md").write_text(brief, encoding="utf-8")
+        session_file = agent_dir / "session_id.txt"
+        resume = session_file.read_text(encoding="utf-8").strip() if session_file.is_file() else None
+        ctx.set_stage("planning", "writing the script and casting the presenter", progress=4)
+        async with ctx.resource("agent", "agent session"):
+            plan = await R._run_agent_job(ctx, prompt=brief if not resume else R._RESTARTED_PROMPT,
+                                          project_dir=project_dir, resume=resume, language=language,
+                                          profile="youtube", expect_video=False)
+        state.update(planned=True, plan_agent=plan.get("agent") or {}, session_id=plan.get("session_id"),
+                     plan_budget=plan_budget)
+        _save_state(project_dir, state)
+
+    chapters = await asyncio.to_thread(read_series, project_dir)
+    await asyncio.to_thread(check_voice, project_dir)
+
+    # ---- stage 2: the chapters, all at once -------------------------------------------
+    budget_each = max(1.0, (ctx.max_budget_usd - float(state.get("plan_budget") or 0.0)) / len(chapters))
+    limit = options.get("max_parallel_chapters")
+    limit = int(limit) if limit else len(chapters)
+    kids: dict[str, dict[str, Any]] = state.setdefault("chapters", {})
+
+    def start(chapter: dict[str, Any]) -> str:
+        job, _created = manager.create_draft(JobKind.VIDEO, chapter_request(request, chapter, budget_each),
+                                             parent_job_id=ctx.job.id)
+        seed_chapter(project_dir, ctx.settings.projects_dir / job.id, chapter)
+        manager.start_draft(job.id)
+        return job.id
+
+    def cancel_children() -> None:
+        if getattr(manager, "_stopping", False):
+            return  # a shutdown re-queues every job; the chapters come back with their parent
+        for entry in kids.values():
+            job = ctx.store.get(entry.get("job_id") or "")
+            if job is not None and not job.is_terminal:
+                with_suppress(lambda: manager.cancel(job.id))
+
+    try:
+        waiting = [c for c in chapters if str(c["index"]) not in kids]
+        while True:
+            running, done = 0, 0
+            for chapter in chapters:
+                entry = kids.get(str(chapter["index"]))
+                if not entry:
+                    continue
+                job = ctx.store.get(entry["job_id"])
+                if job is None or job.status in (JobStatus.FAILED, JobStatus.CANCELLED):
+                    if entry.get("retried") or job is None:
+                        reason = (job.error.message if job is not None and job.error else "it was cancelled or lost")
+                        raise JobFailed("chapter_failed", f"Chapter {chapter['index']} could not be made: "
+                                        f"{str(reason)[:600]}", retryable=True)
+                    ctx.warn(f"chapter {chapter['index']} failed once and was started again")
+                    entry.update(job_id=await asyncio.to_thread(start, chapter), retried=True)
+                    _save_state(project_dir, state)
+                    running += 1
+                elif job.status == JobStatus.COMPLETED:
+                    done += 1
+                else:
+                    running += 1
+            while waiting and running < limit:
+                chapter = waiting.pop(0)
+                kids[str(chapter["index"])] = {"job_id": await asyncio.to_thread(start, chapter), "retried": False}
+                _save_state(project_dir, state)
+                running += 1
+            if done == len(chapters):
+                break
+            ctx.set_stage("chapters", f"{done} of {len(chapters)} chapters finished, {running} being made",
+                          progress=15 + int(65 * done / len(chapters)))
+            await asyncio.sleep(3)
+    except BaseException:
+        cancel_children()
+        raise
+
+    # ---- stage 3: the join ------------------------------------------------------------
+    ctx.set_stage("joining", "joining the chapters", progress=84)
+    videos, edits, child_jobs = [], [], []
+    for chapter in chapters:
+        job = ctx.store.get(kids[str(chapter["index"])]["job_id"])
+        name = ((job.result or {}).get("video") or {}).get("name") or "video.mp4"
+        videos.append(ctx.store.files_dir(job.id) / name)
+        edits.append(ctx.settings.projects_dir / job.id / "composition" / "edit.json")
+        child_jobs.append(job)
+        if not state.get("rolled_up"):
+            for line in job.cost.lines:
+                ctx.add_cost(f"ch{chapter['index']} {line.item}", line.usd, provider=line.provider,
+                             estimated=line.estimated)
+    state["rolled_up"] = True
+    _save_state(project_dir, state)
+
+    bed = project_dir / "assets" / "audio" / "music.mp3"
+    final = project_dir / "exports" / "video.mp4"
+    joined = await asyncio.to_thread(join_chapters, videos, edits, bed if music else None,
+                                     project_dir / "work" / "join", final)
+
+    ctx.set_stage("collecting", "collecting the joined video", progress=94)
+    files: dict[str, dict[str, Any]] = {}
+    await asyncio.to_thread(shutil.copy2, final, ctx.files_dir / "video.mp4")
+    files["video"] = R._file_entry(ctx.files_dir / "video.mp4")
+    cover_entry = None
+    first_cover = ctx.store.files_dir(child_jobs[0].id) / "cover.jpg"
+    if first_cover.is_file():
+        await asyncio.to_thread(shutil.copy2, first_cover, ctx.files_dir / "cover.jpg")
+        files["cover"] = R._file_entry(ctx.files_dir / "cover.jpg")
+        first = (child_jobs[0].result or {}).get("cover") or {}
+        cover_entry = {**files["cover"], "at_seconds": first.get("at_seconds")}
+    seams, at = [], 0.0
+    for seconds in joined["chapter_seconds"][:-1]:
+        at += seconds
+        seams.append(round(at, 2))
+    if await asyncio.to_thread(seam_sheet, final, seams, ctx.files_dir / "seams.jpg"):
+        files["seams"] = R._file_entry(ctx.files_dir / "seams.jpg")
+
+    report = [(_read(project_dir / "RUN_REPORT.md") or "## Summary\n").rstrip(), "",
+              "## Chapters (operator)", "",
+              f"Joined video: {joined['seconds']} s from {len(chapters)} chapters "
+              f"({', '.join(str(s) for s in joined['chapter_seconds'])} s); seams at "
+              f"{', '.join(str(s) for s in seams) or 'none'} s; {joined['music_stops']} music stops; "
+              f"music bed: {'yes' if joined['music'] else 'no'}.", ""]
+    for chapter, job in zip(chapters, child_jobs):
+        report += [f"### Chapter {chapter['index']}: {chapter['title']} (job {job.id}, "
+                   f"${job.cost.spent_usd:.2f})", "",
+                   (_read(ctx.store.files_dir(job.id) / "RUN_REPORT.md") or "(no report)").strip(), ""]
+    (ctx.files_dir / "RUN_REPORT.md").write_text("\n".join(report), encoding="utf-8")
+    files["RUN_REPORT"] = R._file_entry(ctx.files_dir / "RUN_REPORT.md")
+
+    plan_agent = state.get("plan_agent") or {}
+    agents = [plan_agent] + [((job.result or {}).get("agent") or {}) for job in child_jobs]
+    return {
+        "video": files["video"],
+        "cover": cover_entry,
+        "post": R.read_post(project_dir),
+        "files": files,
+        "session_id": state.get("session_id"),
+        "project_dir": str(project_dir),
+        "agent": {"model": plan_agent.get("model"), "effort": plan_agent.get("effort"),
+                  "cost_usd": round(sum(float(a.get("cost_usd") or 0) for a in agents), 4),
+                  "turns": sum(int(a.get("turns") or 0) for a in agents),
+                  "duration_ms": int(plan_agent.get("duration_ms") or 0)
+                  + max([int(a.get("duration_ms") or 0) for a in agents[1:]] or [0])},
+        "series": {**joined, "seams": seams,
+                   "chapters": [{"index": c["index"], "title": c["title"], "job_id": j.id,
+                                 "cost_usd": round(j.cost.spent_usd, 4)} for c, j in zip(chapters, child_jobs)]},
+    }
+
+
+def _read(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def with_suppress(action) -> None:
+    try:
+        action()
+    except Exception as exc:  # cancelling a chapter must never hide the parent's own error
+        log.warning("could not cancel a chapter: %s", exc)

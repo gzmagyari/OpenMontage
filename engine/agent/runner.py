@@ -467,7 +467,8 @@ async def _run_agent_job(ctx: JobContext, *, prompt: str, project_dir: Path,
                          cost_log_baseline: list[tuple[str, float]] | None = None,
                          claude_cost_baseline: float = 0.0,
                          language: str = "en", style: str = "promote",
-                         profile: str = "ugc-ad") -> dict[str, Any]:
+                         profile: str = "ugc-ad", expect_video: bool = True,
+                         need_post: bool = True) -> dict[str, Any]:
     settings = ctx.settings
     agent_dir = (ctx.job_dir / "agent").resolve()
     agent_dir.mkdir(parents=True, exist_ok=True)
@@ -730,11 +731,11 @@ async def _run_agent_job(ctx: JobContext, *, prompt: str, project_dir: Path,
         ctx.warn("the model-call budget ran out mid-production; wrapping up with what exists")
         outcome = await run_session(_WRAP_PROMPT, wrap_resume,
                                     claude_cap_override=max(1.0, claude_cap * 0.25))
-    if outcome.succeeded and not exported():
+    if expect_video and outcome.succeeded and not exported():
         # Assets it already paid for are still there: the job's deadline and ledger carry on.
         ctx.warn("the agent stopped before exporting a video; its session was resumed once")
         outcome = await run_session(_UNFINISHED_PROMPT, outcome.session_id)
-    if outcome.succeeded and exported() and read_post(project_dir) is None:
+    if expect_video and need_post and outcome.succeeded and exported() and read_post(project_dir) is None:
         # The video is there; only the text it is posted with is missing or unreadable. The same
         # session writes it in one short follow-up. Whatever becomes of that, the video stands.
         try:
@@ -821,6 +822,14 @@ async def _run_agent_job(ctx: JobContext, *, prompt: str, project_dir: Path,
         raise JobFailed("agent_failed", f"The agent run ended without success "
                                         f"({outcome.subtype}): {str(detail)[:1500]}", retryable=True)
 
+    if not expect_video:
+        # A session that only prepares (a segmented video's plan stage): its costs are on the
+        # job's ledger; there is no video to collect.
+        return {"session_id": outcome.session_id, "project_dir": str(project_dir),
+                "agent": {"model": model, "effort": effort, "llm_upstream": llm_upstream,
+                          "cost_usd": round(outcome.total_cost_usd, 4),
+                          "turns": outcome.num_turns, "duration_ms": outcome.duration_ms}}
+
     videos = exported()
     if not videos:
         raise JobFailed("no_video", "The agent finished without an MP4 under exports/ "
@@ -868,9 +877,17 @@ async def run_video(ctx: JobContext) -> dict[str, Any]:
     refs_dir = project_dir / "refs"
     refs_dir.mkdir(parents=True, exist_ok=True)
 
+    # A chapter of a segmented video (engine/agent/series.py): its presenter, voice, recordings
+    # and look were copied into the project before it started.
+    chapter = options.get("chapter") if isinstance(options.get("chapter"), dict) else None
     ctx.set_stage("preparing", "resolving references", progress=3)
-    references = await _resolve_references(ctx, refs_dir)
-    await _check_video_references(references)
+    if chapter:
+        from engine.agent.series import seeded_references
+
+        references = seeded_references(refs_dir)
+    else:
+        references = await _resolve_references(ctx, refs_dir)
+        await _check_video_references(references)
 
     # The job's profile and generation tier, where the paid tools find them (they run in the
     # job's own box with OPENMONTAGE_PROJECT_DIR set): a take or clip call that does not name a
@@ -892,7 +909,15 @@ async def run_video(ctx: JobContext) -> dict[str, Any]:
         style=clean_style(options.get("style")),
         profile=profile,
         resolution=resolution,
+        chapter=chapter,
     )
+    if chapter:
+        # The whole video's look: staged now so the plan's tokens replace the starter's.
+        _stage_composition_workspace(project_dir, ctx.warn, profile=profile)
+        shared_tokens = project_dir / "shared" / "tokens.ts"
+        look_tokens = project_dir / "composition" / "src" / "look" / "tokens.ts"
+        if shared_tokens.is_file() and look_tokens.parent.is_dir():
+            shutil.copy2(shared_tokens, look_tokens)
     agent_dir = ctx.job_dir / "agent"
     agent_dir.mkdir(parents=True, exist_ok=True)
     (agent_dir / "brief.md").write_text(brief, encoding="utf-8")
@@ -905,7 +930,8 @@ async def run_video(ctx: JobContext) -> dict[str, Any]:
     async with ctx.resource("agent", "agent session"):
         return await _run_agent_job(ctx, prompt=prompt, project_dir=project_dir, resume=resume,
                                     language=str(options.get("language") or "en"),
-                                    style=clean_style(options.get("style")), profile=profile)
+                                    style=clean_style(options.get("style")), profile=profile,
+                                    need_post=not chapter)
 
 
 def _read_text(path: Path) -> str | None:

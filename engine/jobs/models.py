@@ -34,6 +34,7 @@ class JobKind(str, Enum):
     VIDEO = "video"            # prompt + references -> finished video (agent-driven pipeline run)
     REVISE = "revise"          # previous job + feedback -> revised video (resumes the project)
     RESUME = "resume"          # a stopped job -> the same video, continued from where it stopped
+    SERIES = "series"          # a long video made as chapters in parallel, then joined (engine/agent/series.py)
     TOOL_RUN = "tool_run"      # raw registry tool execution (internal API)
 
 

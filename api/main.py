@@ -49,6 +49,8 @@ def _build(settings: Settings, runners: dict | None, services: Any) -> FastAPI:
             engine_services = EngineServices(settings)
             job_runners = build_runners()
         manager = JobManager(settings, store, limits, job_runners, engine_services)
+        if engine_services is not None:
+            engine_services.manager = manager  # a segmented video starts its chapter jobs itself
         app.state.settings = settings
         app.state.store = store
         app.state.limits = limits

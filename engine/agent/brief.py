@@ -191,6 +191,162 @@ def _references_section(references: list[dict[str, Any]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _chapter_section(chapter: dict[str, Any], project: str) -> str:
+    """What changes when this job is ONE CHAPTER of a segmented video (engine/agent/series.py):
+    the script, the voice, the presenter, the look and the music are decided for the whole
+    video; this director only produces its minute."""
+    number, count = int(chapter.get("index", 1)), int(chapter.get("count", 1))
+    role = str(chapter.get("role") or ("opening" if number == 1 else "closing" if number == count else "middle"))
+    lines = chapter.get("lines") or []
+    script = "\n".join(f'  - `{line["id"]}`: {line["text"]}' for line in lines)
+    prev_last = str(chapter.get("prev_last") or "").strip()
+    next_first = str(chapter.get("next_first") or "").strip()
+    if role == "opening":
+        seam = ("You OPEN the whole video: the hook and the promise are yours (the creator register's hook rule, "
+                "made from this chapter's own material). You do not end the video: no sign-off, no summary, "
+                "no end beat - stop on a clean cut" + (f', because the next chapter starts with: "{next_first}"' if next_first else "") + ".")
+    elif role == "closing":
+        seam = ("You CLOSE the whole video: no greeting, no hook, no recap of what came before - start straight "
+                "on your first line" + (f' (the chapter before ended with: "{prev_last}")' if prev_last else "") +
+                ". The payoff and the last line to camera are yours.")
+    else:
+        seam = ("You are in the MIDDLE of the video: no greeting, no hook, no recap, no sign-off. Start straight on "
+                "your first line" + (f' (the chapter before ended with: "{prev_last}")' if prev_last else "") +
+                " and stop on a clean cut" + (f', because the next chapter starts with: "{next_first}"' if next_first else "") + ".")
+    note = " ".join(str(chapter.get("note") or "").split())
+    return f"""
+## You are producing ONE CHAPTER of a longer video
+
+Chapter {number} of {count}: "{chapter.get("title") or f"Chapter {number}"}". The whole video is already
+planned, and the other chapters are being made at the same time by other directors; the chapters are
+joined afterwards. Where this section differs from the rules below, THIS SECTION WINS:
+
+- THE SCRIPT IS FIXED AND ALREADY SPOKEN (this replaces rule 4). Your lines, in order:
+{script}
+  Their recordings are at `{project}/assets/audio/<line id>.mp3`, in the video's one voice. Put exactly
+  these lines in the edit (ids and words unchanged, nothing added, nothing dropped) and run `kit voice`.
+  Never design or record a voice. Only if a recording is truly broken, speak that ONE line again with
+  `voiceover_tts` (its `id`, `text` and `output_path`): it uses the video's own voice.
+- THE PRESENTER EXISTS (this replaces the presenter of rule 3): the portrait among the reference files
+  is the video's one presenter. Never make another portrait; every take, and every other picture that
+  shows the presenter, comes from that portrait with the edit chain of rule 11.
+- THE LOOK IS SET for the whole video: `composition/src/look/tokens.ts` is already restyled. Leave it.
+- NO MUSIC in a chapter (this replaces rule 9): one bed is laid under the joined video. Generate none
+  and name no music file. Still mark the moments the music should stop, in the edit as
+  `"music": {{"dips": [{{"from": <s>, "to": <s>}}]}}` (seconds of THIS chapter), and run `kit mix`:
+  it builds the voice track alone.
+- LENGTH: this chapter is as long as its lines, about {float(chapter.get("seconds") or 0):g} seconds. Do not pad it.
+- THE SEAMS: {seam} The first and the last shot of the chapter are plain cuts: no fade in, no fade
+  out, no end card, and no text or sticker still on screen in the last half second.
+- NO POST TEXT and no summary of the whole video: only this chapter's video (and its cover frame).
+- The plan's note for this chapter: {note or "(none)"}
+"""
+
+
+def build_plan_brief(
+    *,
+    prompt: str,
+    references: list[dict[str, Any]],
+    project_dir: Path,
+    budget_usd: float,
+    duration_seconds: float,
+    chapter_seconds: float,
+    chapters: int,
+    language: str = "en",
+    music: bool = True,
+) -> str:
+    """The brief of a segmented video's PLAN stage (engine/agent/series.py): one director decides
+    everything that must be the same across the whole video - script, presenter, voice, look,
+    music - and produces no footage. The chapters are then made in parallel from this plan."""
+    project = str(project_dir)
+    card = presenter_card(project_dir.name or project)
+    words = int(round(duration_seconds * 2.5))
+    music_step = (
+        f"6. THE MUSIC BED, once for the whole video: tool `fal_lyria_music` ($0.10; describe genre, mood,\n"
+        f"   instruments and tempo - a driving bed with real energy; `duration_seconds` = {duration_seconds:g}),\n"
+        f"   saved as `{project}/assets/audio/music.mp3`."
+        if music else
+        "6. No music (the client disabled it): generate none."
+    )
+    return f"""# Unattended planning run
+
+You are running unattended (headless). There is no human available: never pause for approval and
+never ask questions. Record your choices in the decision log instead of asking.
+
+You are the SHOWRUNNER of a long YouTube video that is made in chapters. Your job in this run is the
+PLAN: everything that must be the same across the whole video. Other directors will then produce the
+chapters at the same time, each from your plan, and the chapters are joined into one video.
+You make NO takes, NO clips and NO edit: never call `fal_avatar` or `h3_max_video`, and never run a
+`kit` command. When the plan below is written, stop.
+
+## The request
+
+{prompt.strip()}
+
+Target: wide 16:9 YouTube video, about {duration_seconds:g} seconds in {chapters} chapters of about
+{chapter_seconds:g} seconds each, language: {language}. The register is the modern high-energy creator
+video: a hook that opens it, a visual event every few seconds, punch-ins, humour where it is earned.
+
+{_references_section(references)}
+## What you produce, in this order
+
+1. RESEARCH. If the request names a product, company, app or website, fetch its pages (WebFetch;
+   WebSearch first if the address is unclear) and keep every claim true to what the site says. Save
+   2-4 of its real images or screenshots under `{project}/refs/`.
+2. THE WHOLE SCRIPT, split into {chapters} chapters. About {words} words in all (speech runs about
+   2.5 words a second). Chapter 1 opens the video: the hook and the promise in its first lines
+   (and a numbered agenda when the video is a list). The last chapter delivers the payoff and the
+   last line to camera. A middle chapter is one self-contained beat: no greeting, no recap, no
+   sign-off. Write lines of one or two sentences, each at most about 25 words (one take holds one
+   line). Give every line an id that is unique in the whole video: a letter for its place in the
+   chapter and the chapter's number (`A1`, `B1`, ... for chapter 1; `A2`, `B2`, ... for chapter 2).
+3. THE PRESENTER, once: {card} (unless the request or the subject plainly needs someone else).
+   Generate the portrait with tool `openai_image`, `model: "{IMAGE_MODEL}"`, `quality:
+   "{IMAGE_QUALITY}"`, size `1536x1024`, a real phone photo of that person talking to the camera,
+   saved as `{project}/assets/images/portrait.png`. Look at it once.
+4. THE VOICE, once, for THAT presenter. Write a short voice description of the presenter (their age,
+   gender and background as above - a listener who heard the voice and then saw the person should
+   feel they match; the natural accent of the video's language; a creator talking to camera, quick,
+   warm and direct, never an announcer). Read the skill in `.agents/skills/voice-design/`, then
+   speak EVERY line of the whole video with ONE call of tool `voiceover_tts`: `voice_description`,
+   `gender`, `age`, `language` "{language}", and `lines`, each with its `id`, its `text` and its
+   `output_path` `{project}/assets/audio/<line id>.mp3`. If its answer says the lines were spoken by
+   a STOCK voice, stop at once and say so in the report: a chaptered video is never made on a stock
+   voice.
+   Then MEASURE: read the length of every recording (ffprobe through python) and add them up per
+   chapter. Each chapter must land within 15% of {chapter_seconds:g} seconds and the whole within 8%
+   of {duration_seconds:g}. If not, change the script (add, trim or move lines), speak only the
+   changed lines again (the same tool, just those lines: it keeps the voice) and measure again -
+   two rounds at most.
+5. THE LOOK, once: restyle `{project}/composition/src/look/tokens.ts` for this video (the marker
+   colour for the topic or brand; never the type scale).
+{music_step}
+7. THE PLAN FILE `{project}/artifacts/series.json`, exactly this shape:
+   `{{"title": "...", "chapters": [{{"id": 1, "title": "...", "note": "...", "lines": [{{"id": "A1",
+   "text": "..."}}]}}]}}`
+   with every chapter in order and every line's text EXACTLY as it was spoken. A chapter's `note`
+   is your direction to its director, three to six sentences: what this chapter must SHOW (the
+   pictures, screens, examples and settings), which of the register's devices fit it (a numbered
+   list, a statement card, a punch-in on which line, a joke), and its tone. For chapter 1, say what
+   the hook shows.
+8. THE POST TEXT, as {_post_text_rules(project, language, DEFAULT_STYLE, "youtube")}
+9. `{project}/RUN_REPORT.md`, opening with a section headed `## Summary`: four to eight short lines
+   for the client about the video as planned (what it covers, who presents it, how it sounds), in
+   plain words with no file, tool, model or provider name and no cost. After it, for the operator:
+   every paid call with its cost, the measured length of each chapter, and anything you could not do.
+
+## Budget and limits
+
+- Hard cap: ${budget_usd:.2f} of paid generation for this planning run (one portrait, the voice,
+  the music bed). Keep the standard cost log (`{project}/artifacts/cost_log.json`, a JSON list of
+  {{"item", "usd"}} entries).
+- Do not modify repository code, do not run git, and write only inside {project} and /tmp. Run
+  tools with `python`: its interpreter already has every dependency.
+- Progress notes: before each step, one short plain sentence about the video for the client who is
+  watching (the script, the presenter, the voice) - never file, tool or model names, never costs.
+"""
+
+
 def build_brief(
     *,
     prompt: str,
@@ -204,9 +360,11 @@ def build_brief(
     style: str = DEFAULT_STYLE,
     profile: str = DEFAULT_PROFILE,
     resolution: str = DEFAULT_RESOLUTION,
+    chapter: dict[str, Any] | None = None,
 ) -> str:
     project = str(project_dir)
     style = clean_style(style)
+    chapter_section = _chapter_section(chapter, project) if chapter else ""
     profile = clean_profile(profile)
     resolution = clean_resolution(resolution)
     wide = profile == "youtube"
@@ -337,7 +495,7 @@ standard decision log instead of asking. Work until the finished video is export
 {prompt.strip()}
 
 Target: {target_spec}, about {duration_seconds:g} seconds, language: {language}.{tier_note}
-
+{chapter_section}
 {_references_section(references)}
 {style_section}## Locked production decisions (do not revisit; record them as given)
 
