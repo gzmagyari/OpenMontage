@@ -52,6 +52,12 @@ def test_youtube_profile_is_wide_with_its_own_post_rules():
     assert "creator look staged into the job" in brief
     assert '"type": "pip"' in brief and '"dips"' in brief and "Sticker" in brief
     assert "SUBTITLES" in brief  # captions=True renders as subtitles, never word pops
+    # Lines are written to be said: a heading read aloud falls apart (2026-11-19).
+    flat = " ".join(brief.split())
+    assert "EVERY LINE IS SPOKEN, NOT WRITTEN" in flat
+    assert "write \"Today I'll show you what fast learners do differently" in flat
+    assert "read the whole script once as the presenter would say it" in flat
+    assert "EVERY LINE IS SPOKEN" not in _build()
     no_caps = _build(profile="youtube", duration_seconds=60, captions=False)
     assert "No burned captions" in no_caps
     # Ad-only machinery stays out, whatever style is passed.

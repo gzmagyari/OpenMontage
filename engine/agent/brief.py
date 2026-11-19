@@ -169,6 +169,27 @@ def _post_text_rules(project: str, language: str, style: str, profile: str = DEF
     )
 
 
+# A script line is SPOKEN. A heading read aloud falls apart: on 2026-11-19 "Today: why smart people
+# stall, and three tiny tricks" came out as "Today. Why smart people stall.", and "Honest close:"
+# spoke the request's own word for the ending. The example is on another topic on purpose.
+_SPOKEN_LINES = (
+    "EVERY LINE IS SPOKEN, NOT WRITTEN: complete sentences, the way a person talks to a camera.",
+    "Never a title, a heading or an agenda read out: the voice reads a colon as a full stop, so",
+    "\"Today: what fast learners do differently, and three habits to copy.\" comes out as fragments",
+    "(\"Today. What fast learners do differently.\"); write \"Today I'll show you what fast learners",
+    "do differently, and three habits you can copy.\" The names for parts of the video (hook, agenda,",
+    "payoff, close, outro) describe it and are never spoken, not even as a label opening a line. A",
+    "colon only after a lead-in a person really says (\"Here's the secret:\", \"Trick one:\"). Before",
+    "any line is spoken, read the whole script once as the presenter would say it, and rewrite every",
+    "line that is a heading, a label or a fragment no one would say.",
+)
+
+
+def _spoken_lines(first: str, rest: str) -> str:
+    """The spoken-line rule, indented for where it goes."""
+    return "\n".join((first if n == 0 else rest) + line for n, line in enumerate(_SPOKEN_LINES))
+
+
 _FOOTAGE_ROLES = ("footage", "screen_recording")
 
 
@@ -261,6 +282,7 @@ def build_plan_brief(
     project = str(project_dir)
     card = presenter_card(project_dir.name or project)
     words = int(round(duration_seconds * 2.8))
+    spoken_rule = _spoken_lines("   ", "   ")
     music_step = (
         "6. THE MUSIC, described once for the whole video. Call NO music tool: the engine makes the\n"
         "   track while the chapters are being made. In the plan file of step 7 put\n"
@@ -297,12 +319,14 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
    WebSearch first if the address is unclear) and keep every claim true to what the site says. Save
    2-4 of its real images or screenshots under `{project}/refs/`.
 2. THE WHOLE SCRIPT, split into {chapters} chapters. About {words} words in all (speech runs about
-   2.8 words a second once its pauses are tightened). Chapter 1 opens the video: the hook and the promise in its first lines
-   (and a numbered agenda when the video is a list). The last chapter delivers the payoff and the
+   2.8 words a second once its pauses are tightened). Chapter 1 opens the video: the hook, then the
+   promise, said as the presenter would say it (for a list video, what the list will cover; its
+   note asks for a numbered agenda on screen). The last chapter delivers the payoff and the
    last line to camera. A middle chapter is one self-contained beat: no greeting, no recap, no
    sign-off. Write lines of one or two sentences, each at most about 25 words (one take holds one
    line). Give every line an id that is unique in the whole video: a letter for its place in the
    chapter and the chapter's number (`A1`, `B1`, ... for chapter 1; `A2`, `B2`, ... for chapter 2).
+{spoken_rule}
 3. THE PRESENTER, once: {card} (unless the request or the subject plainly needs someone else).
    Generate the portrait with tool `openai_image`, `model: "{IMAGE_MODEL}"`, `quality:
    "{IMAGE_QUALITY}"`, size `1536x1024`, a real phone photo of that person talking to the camera,
@@ -415,6 +439,7 @@ This is a modern high-energy YouTube video - the register of the big tech and se
 channels. The craft rules below are measured from real videos that hold millions of viewers, and
 they bind every shot, overlay and transition:
 
+<<SPOKEN>>
 - SOMETHING CHANGES EVERY FEW SECONDS. A visual event (a cut, a list item arriving, a zoom step,
   a sticker popping in, a highlight advancing) lands at least every 3 seconds; the frame NEVER
   holds still for 8. Plan the beats so each spoken sentence has its visual answer.
@@ -457,7 +482,7 @@ they bind every shot, overlay and transition:
 - The video ends on the payoff or a last line to camera; no end card, and no call to action
   unless the request itself asks for one.
 
-"""
+""".replace("<<SPOKEN>>", _spoken_lines("- ", "  "))
     card = presenter_card(project_dir.name or project)
     if wide:
         caption_rule = (

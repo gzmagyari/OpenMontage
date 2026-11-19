@@ -539,3 +539,24 @@ def test_the_plan_brief_measures_with_the_kit_and_runs_no_other_kit_command():
     assert "MEASURE with `kit lengths --project /data/projects/p`" in brief
     assert "never plan with the length of the mp3 files" in brief
     assert "About 336 words in all" in brief  # 2.8 words a second, pauses tightened
+
+def test_the_plan_asks_for_lines_a_person_would_say():
+    """2026-11-19: "Today: why smart people stall, and three tiny tricks" was written as a heading
+    and came out as "Today. Why smart people stall."; "Honest close:" spoke the request's own
+    word for the ending."""
+    from pathlib import PurePosixPath
+
+    from engine.agent.brief import build_plan_brief
+
+    brief = " ".join(build_plan_brief(prompt="x", references=[], project_dir=PurePosixPath("/data/projects/p"),
+                                      budget_usd=1.0, duration_seconds=120, chapter_seconds=60, chapters=2,
+                                      language="en", music=True).split())
+    script_step = brief.split("2. THE WHOLE SCRIPT", 1)[1].split("3. THE PRESENTER", 1)[0]
+    assert "the hook, then the promise, said as the presenter would say it" in script_step
+    assert "EVERY LINE IS SPOKEN, NOT WRITTEN: complete sentences" in script_step
+    assert "the voice reads a colon as a full stop" in script_step
+    assert "never spoken, not even as a label opening a line" in script_step
+    assert "Before any line is spoken, read the whole script once as the presenter would say it" in script_step
+    # The script is read aloud before the one voice call of step 4.
+    assert brief.index("read the whole script once") < brief.index("speak EVERY line of the whole video")
+    assert "numbered agenda when the video is a list" not in brief
