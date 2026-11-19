@@ -19,7 +19,10 @@ How long it takes, from fal's own request log (47 requests on the account, 2026-
 generating takes 17 to 37 s (median 26 s), and waiting for a machine 0.4 s typically and 92 s
 at worst. One request started at once, generated for 960 s and then failed with a server error
 (2026-11-19; fal did not bill it). So a request queued or generating far past those figures is
-treated as stuck: it is cancelled and sent once more.
+treated as stuck: it is cancelled and sent once more. fal accepts the cancel but does not stop
+a request that is already generating: a live check on 2026-11-19 gave one up after 7 s, and it
+ran on, finished and was billed. Giving up too early therefore costs a second track, which the
+90 s limit (2.5x the slowest generation) makes rare.
 """
 
 from __future__ import annotations
@@ -294,8 +297,8 @@ class FalLyriaMusic(BaseTool):
 
     @staticmethod
     def _cancel(requests: Any, headers: dict[str, str], queue_data: dict[str, Any]) -> None:
-        """Ask fal to stop a request given up on, so it does not run on for nothing. Best effort:
-        nothing depends on it."""
+        """Ask fal to stop a request given up on. fal answers 202 but a request already
+        generating runs on (see the module notes). Best effort: nothing depends on it."""
         url = str(queue_data.get("cancel_url") or "")
         status_url = str(queue_data.get("status_url") or "")
         if not url and status_url.endswith("/status"):
