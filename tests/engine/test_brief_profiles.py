@@ -2,7 +2,7 @@
 recipe (profile "ugc-ad", 768p) byte-identical to what shipped before profiles
 existed (tests/engine/fixtures/brief_ugc_default.md, captured 2026-11-19)."""
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -15,7 +15,8 @@ def _build(**overrides):
     kwargs = dict(
         prompt="FIXTURE PROMPT",
         references=[{"path": "/proj/refs/01_product_x.png", "role": "product", "label": "the product"}],
-        project_dir=Path("/data/projects/job_fixture"),
+        # PurePosixPath so the brief (and the pinned fixture) render the same on every platform.
+        project_dir=PurePosixPath("/data/projects/job_fixture"),
         budget_usd=4.5,
         duration_seconds=30,
         language="en",

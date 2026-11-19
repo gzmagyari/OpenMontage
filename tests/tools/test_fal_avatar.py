@@ -31,15 +31,15 @@ def test_contract_and_cost(monkeypatch):
     assert tool.get_info()["provider"] == "fal.ai"
     assert tool.estimate_cost({"model": "kling-v2-standard", "audio_duration_seconds": 10}) == 0.562
     assert tool.estimate_cost({"model": "omnihuman-1.5", "audio_duration_seconds": 10}) == 1.60
-    # Real billed rates (2026-11-09): plate $0.056/s at 768P, lip-sync pass $0.20/s, whole seconds.
+    # Standard page rates since 2026-11-16: plate $0.08/s at 768P, lip-sync pass $0.20/s, whole seconds.
     # The plate is billed for the seconds it is asked for: 10 for a 10 s line, whose clip
     # (243 frames, 10.13 s) holds the line; the lip-sync pass follows the line, 10 s.
-    assert tool.estimate_cost({"model": "h3max-acting", "audio_duration_seconds": 10}) == 2.56
-    assert tool.estimate_cost({"model": "h3max", "audio_duration_seconds": 10}) == 0.56
-    # The default take is H3 Max Turbo, at half the plate rate ($0.028/s at 768P, $0.0175 at 480P).
-    assert tool.estimate_cost({"audio_duration_seconds": 10}) == 0.28
-    assert tool.estimate_cost({"model": "h3max-turbo", "audio_duration_seconds": 10}) == 0.28
-    assert tool.estimate_cost({"audio_duration_seconds": 10, "resolution": "480P"}) == 0.175
+    assert tool.estimate_cost({"model": "h3max-acting", "audio_duration_seconds": 10}) == 2.80
+    assert tool.estimate_cost({"model": "h3max", "audio_duration_seconds": 10}) == 0.80
+    # The default take is H3 Max Turbo, at half the plate rate ($0.04/s at 768P, $0.025 at 480P).
+    assert tool.estimate_cost({"audio_duration_seconds": 10}) == 0.40
+    assert tool.estimate_cost({"model": "h3max-turbo", "audio_duration_seconds": 10}) == 0.40
+    assert tool.estimate_cost({"audio_duration_seconds": 10, "resolution": "480P"}) == 0.25
     with pytest.raises(ValueError, match="h3max-turbo, h3max, h3max-acting"):
         tool.estimate_cost({"model": "no-such-model", "audio_duration_seconds": 10})
     assert tool.estimate_cost({"video_url": "https://x/v.mp4", "audio_duration_seconds": 10}) == 2.00
@@ -215,8 +215,8 @@ def test_composite_runs_plate_then_sync_and_remuxes(tmp_path, monkeypatch):
     assert sync_payload == {"video_url": "https://media.example/plate.mp4",
                             "audio_url": "https://up.example/line.wav",
                             "duration_mode": "cut_off", "resolution": "768P"}
-    assert result.cost_usd == round(0.056 * 9 + 0.20 * 9, 4)
-    assert result.data["cost_breakdown"] == {"plate": 0.504, "sync": 1.8}
+    assert result.cost_usd == round(0.08 * 9 + 0.20 * 9, 4)
+    assert result.data["cost_breakdown"] == {"plate": 0.72, "sync": 1.8}
     assert not list((tmp_path).glob(".*.plate.wav"))  # the padded copy is not left behind
 
 
@@ -281,7 +281,7 @@ def test_native_runs_the_plate_alone_and_trims_to_the_line(tmp_path, monkeypatch
     assert tool._test_mux_speeds == [None]  # and played as it came
     # No model named: the take is made on H3 Max Turbo, and says so.
     assert mock_post.call_args.args == ("https://queue.fal.run/minimax/h3-max-turbo/image-to-video",)
-    assert result.cost_usd == round(0.028 * 9, 4)  # 9 s of Turbo plate at the 768P rate, nothing else
+    assert result.cost_usd == round(0.04 * 9, 4)  # 9 s of Turbo plate at the 768P rate, nothing else
     assert result.data["mode"] == "native" and result.data["model"] == "h3max-turbo"
     assert result.data["endpoints"] == ["minimax/h3-max-turbo/image-to-video"]
     assert result.model == "minimax/h3-max-turbo/image-to-video"
@@ -336,7 +336,7 @@ def test_the_model_is_sent_the_line_padded_to_the_length_of_its_clip(tmp_path, m
     job = result.data["resume_job"]
     assert job["plate_seconds"] == 4 and job["plate_audio_seconds"] == 4.458
     assert job["audio_url"] == "https://up.example/line.wav"  # the line itself stays the job's audio
-    assert result.cost_usd == round(0.028 * 4, 4)  # fal bills the seconds asked for (billed $0.112)
+    assert result.cost_usd == round(0.04 * 4, 4)  # fal bills the seconds asked for ($0.112 at the promo rate)
     # The clip came back as long as the audio it was sent: cut at the line's end, nothing else.
     assert tool._test_mux_calls == [4.133] and tool._test_mux_speeds == [None]
     assert "plate_fit" not in job and "note" not in result.data
@@ -416,8 +416,8 @@ def test_a_take_is_recorded_at_the_plate_length_it_asked_for(tmp_path, monkeypat
     # On the full model, as video 714's take was made: the model is named.
     inputs = {"image_path": str(tmp_path / "face.jpg"), "audio_path": str(audio), "output_path": str(out),
               "model": "h3max"}
-    assert tool.estimate_cost(inputs) == 0.336  # the quote the budget is held to says the same
-    assert tool.estimate_cost({k: v for k, v in inputs.items() if k != "model"}) == 0.168  # Turbo, the default
+    assert tool.estimate_cost(inputs) == 0.48  # the quote the budget is held to says the same
+    assert tool.estimate_cost({k: v for k, v in inputs.items() if k != "model"}) == 0.24  # Turbo, the default
     with (
         patch("requests.post", return_value=post) as mock_post,
         patch("requests.get", side_effect=lambda *a, **k: next(results)),
@@ -426,8 +426,8 @@ def test_a_take_is_recorded_at_the_plate_length_it_asked_for(tmp_path, monkeypat
 
     assert result.success is True, result.error
     assert mock_post.call_args.kwargs["json"]["duration"] == 6  # its clip, 158 frames, holds 5.542 s
-    assert result.cost_usd == 0.336
-    assert result.data["cost_breakdown"] == {"plate": 0.336}
+    assert result.cost_usd == 0.48
+    assert result.data["cost_breakdown"] == {"plate": 0.48}
     assert result.data["resume_job"]["plate_seconds"] == 6
     # The job keeps the model that really made the plate: a resumed job is priced by it.
     assert mock_post.call_args.args == ("https://queue.fal.run/minimax/h3-max/image-to-video",)
@@ -442,18 +442,18 @@ def test_each_take_model_has_its_plate_and_its_rates():
     seconds asked. Turbo is the default; `h3max` keeps the full model; the composite's plate
     stays on the full model, as does a job saved before the model keys existed."""
     assert FalAvatar.NATIVE == "h3max-turbo" and FalAvatar.NATIVE_FULL == "h3max"
-    assert FalAvatar._plate("h3max-turbo") == ("minimax/h3-max-turbo/image-to-video", 0.028, 0.0175)
-    assert FalAvatar._plate("h3max") == ("minimax/h3-max/image-to-video", 0.056, 0.035)
-    assert FalAvatar._plate("h3max-acting") == ("minimax/h3-max/image-to-video", 0.056, 0.035)
-    assert FalAvatar._plate(None) == ("minimax/h3-max/image-to-video", 0.056, 0.035)
+    assert FalAvatar._plate("h3max-turbo") == ("minimax/h3-max-turbo/image-to-video", 0.04, 0.025)
+    assert FalAvatar._plate("h3max") == ("minimax/h3-max/image-to-video", 0.08, 0.05)
+    assert FalAvatar._plate("h3max-acting") == ("minimax/h3-max/image-to-video", 0.08, 0.05)
+    assert FalAvatar._plate(None) == ("minimax/h3-max/image-to-video", 0.08, 0.05)
     tool = FalAvatar()
-    assert tool._plate_rate({}) == 0.028 and tool._plate_rate({"resolution": "480P"}) == 0.0175
-    assert tool._plate_rate({}, "h3max") == 0.056 and tool._plate_rate({"model": "h3max"}) == 0.056
+    assert tool._plate_rate({}) == 0.04 and tool._plate_rate({"resolution": "480P"}) == 0.025
+    assert tool._plate_rate({}, "h3max") == 0.08 and tool._plate_rate({"model": "h3max"}) == 0.08
     schema = tool.input_schema["properties"]["model"]
     assert schema["default"] == "h3max-turbo" and schema["enum"][:3] == ["h3max-turbo", "h3max", "h3max-acting"]
-    # The two real takes, as fal billed them: 4 s asked for a 3.18 s line.
-    assert tool.estimate_cost({"audio_duration_seconds": 3.183}) == 0.112
-    assert tool.estimate_cost({"audio_duration_seconds": 3.183, "model": "h3max"}) == 0.224
+    # The two real takes (promo-rate billing events: $0.112 / $0.224), at standard rates: 4 s for a 3.18 s line.
+    assert tool.estimate_cost({"audio_duration_seconds": 3.183}) == 0.16
+    assert tool.estimate_cost({"audio_duration_seconds": 3.183, "model": "h3max"}) == 0.32
 
 
 def test_a_missing_audio_file_is_named_not_called_a_pricing_problem(tmp_path, monkeypatch):

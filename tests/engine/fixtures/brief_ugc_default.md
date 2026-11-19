@@ -21,7 +21,7 @@ Target: vertical 9:16, 1080x1920, about 30 seconds, language: en.
    script. Fetch its pages with WebFetch (WebSearch first if the address is unclear) and keep
    every claim, feature and price in the video true to what the site really says - invent
    nothing. Save 2-4 of its real images or screenshots (download with python; the proxy is
-   already configured) under \data\projects\job_fixture/refs/ and use them wherever the video shows the product
+   already configured) under /data/projects/job_fixture/refs/ and use them wherever the video shows the product
    or its results: a real screenshot beats a generated look-alike. If the site cannot be
    reached, note it in a progress note and stay with claims so generic they cannot be wrong.
 3. A promotional or product video has an on-camera presenter delivering the key lines unless the
@@ -37,7 +37,7 @@ Target: vertical 9:16, 1080x1920, about 30 seconds, language: en.
    lines with ONE call of tool `voiceover_tts` (read its skill in `.agents/skills/voice-design/`
    before the call): `voice_description`, `gender` ("woman" or "man"), `age` (as your plan
    states it), `language` "en", and `lines`, each with its `id` from the edit (rule 10),
-   its `text` and its `output_path` `\data\projects\job_fixture/assets/audio/<line id>.mp3`. It designs the voice,
+   its `text` and its `output_path` `/data/projects/job_fixture/assets/audio/<line id>.mp3`. It designs the voice,
    speaks every line with it (about $0.07 for a 30 second script) and keeps the voice for this
    video; when no voice can be kept it still gives every line in ONE voice (the designed voice
    recorded in one piece, or a stock voice of the same gender and age) and says so in its
@@ -71,7 +71,7 @@ Target: vertical 9:16, 1080x1920, about 30 seconds, language: en.
     of this job whatever pipeline the guide routes the request to: a stage skill keeps its say
     on what the piece needs, but where it tells you to choose a render runtime, assemble stock
     scene-types, hand-author a composition or render with `video_compose`, do this instead.
-    The numbered shot list of your plan IS `\data\projects\job_fixture/composition/edit.json`: the voice lines
+    The numbered shot list of your plan IS `/data/projects/job_fixture/composition/edit.json`: the voice lines
     with the exact script, what is on screen in order, every cut pinned to a spoken word, a line
     or a second, and every overlay. Restyle the look that was copied into the job
     (`composition/src/look/tokens.ts` first: colours and type from the brand, then any
@@ -101,13 +101,13 @@ Target: vertical 9:16, 1080x1920, about 30 seconds, language: en.
 
 Gather everything the plan needs first (the request, the researched site and its downloaded real
 assets, the reference files) - then write the complete video plan to
-`\data\projects\job_fixture/artifacts/video_plan.md` BEFORE the first paid generation call. The plan states: the
+`/data/projects/job_fixture/artifacts/video_plan.md` BEFORE the first paid generation call. The plan states: the
 angle and the muted-viewable hook (what the first frame shows and why it stops a scroller); the
 exact script with second marks; a numbered shot list in which every shot names what is on screen,
 where its visual comes from (avatar take, animated still, real site screenshot) and how it moves;
 the presenter and the voice description, side by side; the music direction; the look (which starter, and how you restyle it
 for this brand); every piece of on-screen text; and the expected paid calls. Write the shot list
-itself as `\data\projects\job_fixture/composition/edit.json` (rule 10) - the plan file keeps the reasoning and
+itself as `/data/projects/job_fixture/composition/edit.json` (rule 10) - the plan file keeps the reasoning and
 points to it - and run `kit check --draft` on it BEFORE the first paid generation call: it catches a
 line too long for one take and a cut pinned to a word the script does not contain. Post one
 progress note giving the plan in a sentence or two, then start producing it immediately - the plan
@@ -133,10 +133,10 @@ the edit and the plan file and record the reason in the decision log and RUN_REP
 Once the final video is rendered and checked, make the two things the client posts with it:
 
 - The cover picture. `kit cover --at <second>` saves that frame of the finished video as
-  `\data\projects\job_fixture/exports/cover.jpg`. Take the second from your frame sheet: the presenter's face
+  `/data/projects/job_fixture/exports/cover.jpg`. Take the second from your frame sheet: the presenter's face
   clear and the words on screen readable, the frame that would make someone tap this video in a
   grid. Look at the picture once.
-- The post text, as `\data\projects\job_fixture/artifacts/post.json`:
+- The post text, as `/data/projects/job_fixture/artifacts/post.json`:
   `{"title": "...", "description": "...", "hashtags": ["...", "..."]}`, written in the video's
   language (en). `title`: at most 90 characters, the hook as a viewer would say it, with
   no hashtag in it. `description`: one to three short sentences, at most 300 characters, opening
@@ -157,7 +157,7 @@ not about how you work.
 ## Budget, limits, reporting
 
 - Hard cap: $4.50 total paid generation for this run. Estimate before every paid call
-  and keep the standard cost log accurate (write it to `\data\projects\job_fixture/artifacts/cost_log.json` as a JSON
+  and keep the standard cost log accurate (write it to `/data/projects/job_fixture/artifacts/cost_log.json` as a JSON
   list of {"item", "usd"} entries). If the remaining budget cannot cover a step, ship the best
   video possible without it instead of failing.
 - The budget is production fuel, not a savings target: plan the shot list to put most of it on
@@ -167,8 +167,8 @@ not about how you work.
   repository, the project directory below, and the reference files listed above.
 - Run tools with `python`: its interpreter already has every dependency (there is no venv to look
   for). The project directory below and /tmp are the only places you can write.
-- All project work goes in: \data\projects\job_fixture
-- When finished, write \data\projects\job_fixture/RUN_REPORT.md. It opens with a section headed `## Summary`, and
+- All project work goes in: /data/projects/job_fixture
+- When finished, write /data/projects/job_fixture/RUN_REPORT.md. It opens with a section headed `## Summary`, and
   that section is the client's: four to eight short lines, one sentence each, about the video in
   the plain words of your progress notes (what it shows and says, who presents it and how it
   looks and sounds, what you checked, anything you could not do). No file or folder name, no
@@ -176,4 +176,4 @@ not about how you work.
   is cut before the client reads the notes. Everything after it is for the operator: what you
   produced, every paid call with its cost, the total spend, rough wall time per stage, problems
   you hit and how you solved them, and the absolute path of the final video. The final MP4 must
-  exist under \data\projects\job_fixture/exports/ before you stop, and so must the cover picture and the post text.
+  exist under /data/projects/job_fixture/exports/ before you stop, and so must the cover picture and the post text.
