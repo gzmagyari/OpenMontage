@@ -262,12 +262,15 @@ def build_plan_brief(
     card = presenter_card(project_dir.name or project)
     words = int(round(duration_seconds * 2.8))
     music_step = (
-        f"6. THE MUSIC BED, once for the whole video: tool `fal_lyria_music` ($0.10; describe genre, mood,\n"
-        f"   instruments and tempo - a driving bed with real energy; `duration_seconds` = {duration_seconds:g}),\n"
-        f"   saved as `{project}/assets/audio/music.mp3`."
+        "6. THE MUSIC, described once for the whole video. Call NO music tool: the engine makes the\n"
+        "   track while the chapters are being made. In the plan file of step 7 put\n"
+        "   `\"music\": {\"prompt\": \"...\"}`: genre, mood, instruments and tempo, a driving bed with real\n"
+        "   energy that leaves room for the voice, instrumental. Keep the music out of the client's\n"
+        "   Summary: it is made after this run."
         if music else
-        "6. No music (the client disabled it): generate none."
+        "6. No music (the client turned it off): describe none and generate none."
     )
+    music_field = '"music": {"prompt": "..."}, ' if music else ""
     return f"""# Unattended planning run
 
 You are running unattended (headless). There is no human available: never pause for approval and
@@ -324,7 +327,7 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
    colour for the topic or brand; never the type scale).
 {music_step}
 7. THE PLAN FILE `{project}/artifacts/series.json`, exactly this shape:
-   `{{"title": "...", "chapters": [{{"id": 1, "title": "...", "note": "...", "lines": [{{"id": "A1",
+   `{{"title": "...", {music_field}"chapters": [{{"id": 1, "title": "...", "note": "...", "lines": [{{"id": "A1",
    "text": "..."}}]}}]}}`
    with every chapter in order and every line's text EXACTLY as it was spoken. A chapter's `note`
    is your direction to its director, three to six sentences: what this chapter must SHOW (the
@@ -339,8 +342,8 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
 
 ## Budget and limits
 
-- Hard cap: ${budget_usd:.2f} of paid generation for this planning run (one portrait, the voice,
-  the music bed). Keep the standard cost log (`{project}/artifacts/cost_log.json`, a JSON list of
+- Hard cap: ${budget_usd:.2f} of paid generation for this planning run (one portrait and the
+  voice). Keep the standard cost log (`{project}/artifacts/cost_log.json`, a JSON list of
   {{"item", "usd"}} entries).
 - Do not modify repository code, do not run git, and write only inside {project} and /tmp. Run
   tools with `python`: its interpreter already has every dependency.

@@ -6,10 +6,12 @@ of shots: a 55 s video took 8.5 minutes with a paid tool running during only 116
 
 1. PLAN - one director (the showrunner) decides what must be the same across the whole
    video: the script split into chapters, the presenter portrait, the voice (every line
-   spoken in one call), the look, the music bed. No footage.
+   spoken in one call), the look, and a description of the music. No footage.
 2. CHAPTERS - one ordinary video job per chapter, all started at once by this runner (a
    director that is merely allowed to delegate never does), each seeded with the plan's
-   portrait, voice, recordings and look. The wall time is the slowest chapter.
+   portrait, voice, recordings and look. The wall time is the slowest chapter. Meanwhile
+   this runner makes the music bed: only the join needs it, so a slow or stuck music call
+   costs no time (one generated for 960 s on 2026-11-19 and held up every chapter).
 3. JOIN - the chapter videos in order, one music bed under the joined voice with every
    chapter's music stops moved to their place, loudness, cover, post text, one cost ledger.
 
@@ -35,10 +37,21 @@ log = logging.getLogger(__name__)
 
 AUTO_SEGMENT_ABOVE_SECONDS = 90.0
 DEFAULT_CHAPTER_SECONDS = 60.0
+CHAPTER_POLL_SECONDS = 3.0
 # Speech runs about 2.5 words a second, about 6 characters a word.
 _CHARACTERS_PER_SECOND = 15.0
 _PRESENTER_REF = "01_presenter_portrait.png"
 _STATE = Path("artifacts") / "series_state.json"
+
+# The music bed, made by this runner while the chapters are made.
+MUSIC_CALLS = 3  # calls of the music tool; each already resends a stuck request once
+MUSIC_PAUSE_SECONDS = 30.0  # between calls, to ride out a short outage
+MUSIC_GRACE_SECONDS = 120.0  # how long the join waits for a bed still being made
+MUSIC_PRICE_USD = 0.10
+DEFAULT_MUSIC_PROMPT = ("An upbeat, modern instrumental bed for a YouTube creator video: tight drums, warm "
+                        "bass, bright synths, steady momentum with a small lift mid-way, leaving room for a "
+                        "voice over it.")
+_MUSIC_LINE = "music bed (fal_lyria_music)"
 
 
 def wants_segments(options: dict[str, Any]) -> bool:
@@ -336,6 +349,84 @@ def seam_sheet(video: Path, seams: list[float], output: Path) -> bool:
         return False
 
 
+# -- the music bed -----------------------------------------------------------------------
+def read_music(project_dir: Path) -> str | None:
+    """The plan's description of the music bed (`"music": {"prompt": ...}` in the plan file, or
+    a plain string), or None when it gives none."""
+    try:
+        data = json.loads((project_dir / "artifacts" / "series.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    music = data.get("music") if isinstance(data, dict) else None
+    if isinstance(music, dict):
+        music = music.get("prompt")
+    text = " ".join(str(music or "").split())
+    return text[:2000] or None
+
+
+def make_music_bed(project_dir: Path, prompt: str, seconds: float) -> dict[str, Any]:
+    """One call of the music tool for the whole video (the tool resends a stuck request once by
+    itself). The track lands in assets/audio/music.mp3 only when it is whole."""
+    from tools.audio.fal_lyria_music import FalLyriaMusic
+
+    work = project_dir / "work" / "music"
+    work.mkdir(parents=True, exist_ok=True)
+    partial = work / "bed.mp3"
+    partial.unlink(missing_ok=True)
+    # The tool asks for at most 170 s; the join loops a shorter bed under a longer video.
+    result = FalLyriaMusic().execute({"prompt": prompt, "duration_seconds": min(170.0, max(3.0, float(seconds))),
+                                      "force_instrumental": True, "output_path": str(partial)})
+    data = result.data if isinstance(result.data, dict) else {}
+    if not result.success or not partial.is_file():
+        return {"ok": False, "error": str(result.error or "no track came back")[:600]}
+    bed = project_dir / "assets" / "audio" / "music.mp3"
+    bed.parent.mkdir(parents=True, exist_ok=True)
+    partial.replace(bed)
+    return {"ok": True, "usd": float(result.cost_usd or MUSIC_PRICE_USD),
+            "request_ids": [str(r) for r in data.get("request_ids") or [] if r], "note": data.get("operator_note")}
+
+
+async def _reconcile_music(ctx: JobContext, record: dict[str, Any]) -> None:
+    """Swap the music line's estimate for what fal billed for it, as settlement does for the
+    tools a director calls. Best effort: the estimate stays when fal cannot say."""
+    from engine.agent import runner as R
+    from lib import fal_billing
+
+    ids = [str(r) for r in record.get("request_ids") or [] if r]
+    key = fal_billing.admin_key()
+    if not ids or not key or record.get("reconciled"):
+        return
+    try:
+        since = ctx.job.created_at.replace(tzinfo=None).isoformat(timespec="seconds") + "Z"
+        events = await asyncio.wait_for(asyncio.to_thread(fal_billing.fetch_events, ids, since, key), timeout=45)
+    except Exception:
+        log.exception("fal billing for the music bed could not be read")
+        return
+    if all(rid in events for rid in ids):
+        R._set_line(ctx, _MUSIC_LINE, round(sum(events[rid] for rid in ids), 4), "fal.ai", estimated=False)
+        record["reconciled"] = True
+
+
+def _music_lines(wanted: bool, used: bool, record: dict[str, Any]) -> list[str]:
+    """The operator report's account of the music bed."""
+    if not wanted:
+        return ["Music: none (the client turned music off)."]
+    calls = int(record.get("calls") or 0)
+    if used and calls:
+        lines = [f"Music: one bed under the whole video, made alongside the chapters ({calls} call"
+                 f"{'' if calls == 1 else 's'} of the music tool)."]
+    elif used:
+        lines = ["Music: one bed under the whole video, made with the plan."]
+    else:
+        lines = ["Music: NONE. The music bed could not be made, so the video was finished without music."]
+    if record.get("default_prompt"):
+        lines.append("The plan described no music; a default bed was asked for.")
+    if record.get("note"):
+        lines.append(f"Music tool: {record['note']}")
+    lines += [f"Music problem: {error}" for error in record.get("errors") or []]
+    return lines
+
+
 # -- the runner -------------------------------------------------------------------------
 def _load_state(project_dir: Path) -> dict[str, Any]:
     try:
@@ -399,11 +490,47 @@ async def run_series(ctx: JobContext) -> dict[str, Any]:
     chapters = await asyncio.to_thread(read_series, project_dir)
     await asyncio.to_thread(check_voice, project_dir)
 
-    # ---- stage 2: the chapters, all at once -------------------------------------------
-    budget_each = max(1.0, (ctx.max_budget_usd - float(state.get("plan_budget") or 0.0)) / len(chapters))
+    # ---- stage 2: the chapters, all at once, and the music bed beside them --------------
+    budget_each = max(1.0, (ctx.max_budget_usd - float(state.get("plan_budget") or 0.0)
+                            - (MUSIC_PRICE_USD if music else 0.0)) / len(chapters))
     limit = options.get("max_parallel_chapters")
     limit = int(limit) if limit else len(chapters)
     kids: dict[str, dict[str, Any]] = state.setdefault("chapters", {})
+    bed = project_dir / "assets" / "audio" / "music.mp3"
+    music_record: dict[str, Any] = state.setdefault("music", {})
+
+    async def music_bed() -> bool:
+        """True once the bed exists. Never raises: a video without music is still a video."""
+        try:
+            if bed.is_file():
+                return True  # made before a restart, or by the director of an older plan
+            prompt = read_music(project_dir)
+            if not prompt:
+                prompt = DEFAULT_MUSIC_PROMPT
+                music_record["default_prompt"] = True
+            errors = music_record.setdefault("errors", [])
+            for call in range(1, MUSIC_CALLS + 1):
+                outcome = await asyncio.to_thread(make_music_bed, project_dir, prompt, total)
+                if outcome.get("ok"):
+                    music_record.update(calls=call, request_ids=outcome.get("request_ids") or [],
+                                        note=outcome.get("note"))
+                    ctx.add_cost(_MUSIC_LINE, float(outcome.get("usd") or MUSIC_PRICE_USD), provider="fal.ai",
+                                 estimated=True)
+                    _save_state(project_dir, state)
+                    return True
+                errors.append(f"call {call}: {outcome.get('error')}")
+                _save_state(project_dir, state)
+                if call < MUSIC_CALLS:
+                    await asyncio.sleep(MUSIC_PAUSE_SECONDS)
+            return False
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.exception("the music bed could not be made")
+            music_record.setdefault("errors", []).append(f"unexpected: {exc}")
+            return False
+
+    music_task = asyncio.create_task(music_bed(), name=f"music:{ctx.job.id}") if music else None
 
     async def start(chapter: dict[str, Any]) -> str:
         # The manager is called here, on the event loop (it starts the job's task on the running
@@ -453,10 +580,32 @@ async def run_series(ctx: JobContext) -> dict[str, Any]:
                 break
             ctx.set_stage("chapters", f"{done} of {len(chapters)} chapters finished, {running} being made",
                           progress=15 + int(65 * done / len(chapters)))
-            await asyncio.sleep(3)
+            await asyncio.sleep(CHAPTER_POLL_SECONDS)
+
+        # The bed was started with the chapters and is almost always long done. A bed still
+        # being made gets a short grace; after it the video is finished without music.
+        have_bed = False
+        if music_task is not None:
+            if not music_task.done():
+                ctx.set_stage("joining", "waiting for the music bed", progress=83)
+            finished, _ = await asyncio.wait({music_task}, timeout=MUSIC_GRACE_SECONDS)
+            if music_task in finished and not music_task.cancelled() and music_task.exception() is None:
+                have_bed = bool(music_task.result())
+            else:
+                music_task.cancel()
+                music_record.setdefault("errors", []).append(
+                    f"still not made {MUSIC_GRACE_SECONDS:g} s after the chapters were finished")
     except BaseException:
         cancel_children()
+        if music_task is not None:
+            music_task.cancel()
         raise
+    have_bed = have_bed and bed.is_file()
+    if music and not have_bed:
+        ctx.warn("the music bed could not be made; the video was finished without music")
+    if have_bed:
+        await _reconcile_music(ctx, music_record)
+    _save_state(project_dir, state)
 
     # ---- stage 3: the join ------------------------------------------------------------
     ctx.set_stage("joining", "joining the chapters", progress=84)
@@ -474,9 +623,8 @@ async def run_series(ctx: JobContext) -> dict[str, Any]:
     state["rolled_up"] = True
     _save_state(project_dir, state)
 
-    bed = project_dir / "assets" / "audio" / "music.mp3"
     final = project_dir / "exports" / "video.mp4"
-    joined = await asyncio.to_thread(join_chapters, videos, edits, bed if music else None,
+    joined = await asyncio.to_thread(join_chapters, videos, edits, bed if have_bed else None,
                                      project_dir / "work" / "join", final)
 
     ctx.set_stage("collecting", "collecting the joined video", progress=94)
@@ -502,7 +650,8 @@ async def run_series(ctx: JobContext) -> dict[str, Any]:
               f"Joined video: {joined['seconds']} s from {len(chapters)} chapters "
               f"({', '.join(str(s) for s in joined['chapter_seconds'])} s); seams at "
               f"{', '.join(str(s) for s in seams) or 'none'} s; {joined['music_stops']} music stops; "
-              f"music bed: {'yes' if joined['music'] else 'no'}.", ""]
+              f"music bed: {'yes' if joined['music'] else 'no'}.", "",
+              *_music_lines(music, bool(joined["music"]), music_record), ""]
     for chapter, job in zip(chapters, child_jobs):
         report += [f"### Chapter {chapter['index']}: {chapter['title']} (job {job.id}, "
                    f"${job.cost.spent_usd:.2f})", "",

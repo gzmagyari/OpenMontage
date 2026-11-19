@@ -1,6 +1,7 @@
 """Segmented production (engine/agent/series.py): when it applies, the plan it accepts,
 what a chapter is given, the voice pre-check, and the join."""
 
+import asyncio
 import json
 import shutil
 import subprocess
@@ -222,17 +223,17 @@ def test_two_chapters_join_into_one_video_with_one_soundtrack(tmp_path):
     assert plain["music"] is False and (tmp_path / "exports" / "plain.mp4").is_file()
 
 
-@pytest.mark.asyncio
-async def test_a_planned_series_starts_its_chapters_through_the_real_manager_and_joins_them(tmp_path, monkeypatch):
-    """The parent job runs on the manager's own event loop and starts its chapters there. A stand-in
-    plays each chapter; the plan is already on disk, so nothing is planned or bought."""
-    import asyncio
+def _series_rig(tmp_path, monkeypatch, *, bed=True, plan_music="A warm lo-fi bed, 86 bpm.", music=True):
+    """A planned two-chapter series on the real job manager. The plan is already on disk, so
+    nothing is planned or bought; a stand-in plays each chapter, and the join is recorded."""
     import dataclasses
+    import threading
+    from types import SimpleNamespace
 
     from engine.config import load_settings
     from engine.jobs.limits import Limits
     from engine.jobs.manager import JobManager
-    from engine.jobs.models import JobKind, JobStatus
+    from engine.jobs.models import JobKind
     from engine.jobs.store import JobStore
     from engine.services import EngineServices
 
@@ -241,32 +242,35 @@ async def test_a_planned_series_starts_its_chapters_through_the_real_manager_and
                                    max_active_jobs=5, max_queued_jobs=5)
     settings.ensure_dirs()
     monkeypatch.setattr(S, "_media_seconds", lambda path: 30.0)
-    seen: dict[str, dict] = {}
-    started: list[str] = []
+    monkeypatch.setattr(S, "_line_seconds", lambda audio, work: 30.0)
+    monkeypatch.setattr(S, "CHAPTER_POLL_SECONDS", 0.02)
+    rig = SimpleNamespace(seen={}, started=[], joined_with=[], both_started=threading.Event())
 
     async def chapter_runner(ctx):
         chapter = ctx.job.request["options"]["chapter"]
-        started.append(ctx.job.id)
+        rig.started.append(ctx.job.id)
+        if len(rig.started) >= 2:
+            rig.both_started.set()
         project = ctx.project_dir
-        seen[ctx.job.id] = {
+        rig.seen[ctx.job.id] = {
             "index": chapter["index"], "parent": ctx.job.parent_job_id,
             "portrait": (project / "refs" / "01_presenter_portrait.png").is_file(),
             "voice": json.loads((project / "artifacts" / "voice.json").read_text(encoding="utf-8"))["voice_id"],
             "lines": sorted(p.stem for p in (project / "assets" / "audio").glob("*.mp3")),
         }
-        while len(started) < 2:  # both chapters are in flight at once
+        while len(rig.started) < 2:  # both chapters are in flight at once
             await asyncio.sleep(0.01)
         (ctx.files_dir / "video.mp4").write_bytes(b"chapter")
         (ctx.files_dir / "RUN_REPORT.md").write_text(f"report {chapter['index']}", encoding="utf-8")
         ctx.add_cost("take", 1.0 + chapter["index"], provider="fal")
         return {"video": {"name": "video.mp4"}, "agent": {"cost_usd": 0.5, "turns": 3, "duration_ms": 1000}}
 
-    def fake_join(videos, edits, music, work, output):
+    def fake_join(videos, edits, music_bed, work, output):
         assert [Path(v).read_bytes() for v in videos] == [b"chapter", b"chapter"]
-        assert music is not None and Path(music).name == "music.mp3"
+        rig.joined_with.append(music_bed)
         Path(output).parent.mkdir(parents=True, exist_ok=True)
         Path(output).write_bytes(b"joined")
-        return {"seconds": 120.0, "chapter_seconds": [60.0, 60.0], "music_stops": 0, "music": True}
+        return {"seconds": 120.0, "chapter_seconds": [60.0, 60.0], "music_stops": 0, "music": music_bed is not None}
 
     monkeypatch.setattr(S, "join_chapters", fake_join)
     monkeypatch.setattr(S, "seam_sheet", lambda *a, **k: False)
@@ -277,43 +281,219 @@ async def test_a_planned_series_starts_its_chapters_through_the_real_manager_and
     services.manager = manager
     request = {"prompt": "a long video", "references": [],
                "options": {"profile": "youtube", "resolution": "480p", "duration_seconds": 120,
-                           "chapter_seconds": 60, "music": True, "max_budget_usd": 7, "language": "en"}}
+                           "chapter_seconds": 60, "music": music, "max_budget_usd": 7, "language": "en"}}
     parent, _ = manager.create_draft(JobKind.SERIES, request)
     project = settings.projects_dir / parent.id
     chapters = [{"id": "c1", "title": "One", "note": "n", "lines": [{"id": "A1", "text": "a"}, {"id": "A2", "text": "b"}]},
                 {"id": "c2", "title": "Two", "note": "n", "lines": [{"id": "B1", "text": "c"}, {"id": "B2", "text": "d"}]}]
     for sub in ("artifacts", "assets/audio", "assets/images", "composition/src/look"):
         (project / sub).mkdir(parents=True)
-    for line in ("A1", "A2", "B1", "B2", "music"):
+    for line in ("A1", "A2", "B1", "B2") + (("music",) if bed else ()):
         (project / "assets" / "audio" / f"{line}.mp3").write_bytes(b"a")
     (project / "assets" / "images" / "portrait.png").write_bytes(b"p")
     (project / "composition" / "src" / "look" / "tokens.ts").write_text("tokens", encoding="utf-8")
     (project / "artifacts" / "voice.json").write_text('{"kind": "saved", "voice_id": "v1"}', encoding="utf-8")
-    (project / "artifacts" / "series.json").write_text(json.dumps({"title": "t", "chapters": chapters}), encoding="utf-8")
+    plan = {"title": "t", "chapters": chapters}
+    if plan_music:
+        plan["music"] = {"prompt": plan_music}
+    (project / "artifacts" / "series.json").write_text(json.dumps(plan), encoding="utf-8")
     (project / S._STATE).write_text(json.dumps({"planned": True, "plan_budget": 1.0,
                                                 "plan_agent": {"cost_usd": 0.4, "turns": 9, "duration_ms": 5000}}),
                                     encoding="utf-8")
 
-    manager.start_draft(parent.id)
-    for _ in range(600):
-        if store.get(parent.id).is_terminal:
-            break
-        await asyncio.sleep(0.02)
-    job = store.get(parent.id)
+    async def run():
+        manager.start_draft(parent.id)
+        for _ in range(1500):
+            if store.get(parent.id).is_terminal:
+                break
+            await asyncio.sleep(0.02)
+        return store.get(parent.id)
+
+    rig.run, rig.store, rig.parent, rig.project = run, store, parent, project
+    rig.bed = project / "assets" / "audio" / "music.mp3"
+    rig.report = lambda: (store.files_dir(parent.id) / "RUN_REPORT.md").read_text(encoding="utf-8")
+    return rig
+
+
+@pytest.mark.asyncio
+async def test_a_planned_series_starts_its_chapters_through_the_real_manager_and_joins_them(tmp_path, monkeypatch):
+    """The parent job runs on the manager's own event loop and starts its chapters there."""
+    from engine.jobs.models import JobStatus
+
+    rig = _series_rig(tmp_path, monkeypatch, bed=True)
+    job = await rig.run()
     assert job.status == JobStatus.COMPLETED, job.error
 
-    assert sorted(v["index"] for v in seen.values()) == [1, 2]
-    assert all(v["parent"] == parent.id and v["portrait"] and v["voice"] == "v1" for v in seen.values())
-    assert sorted(v["lines"] for v in seen.values()) == [["A1", "A2"], ["B1", "B2"]]
+    assert sorted(v["index"] for v in rig.seen.values()) == [1, 2]
+    assert all(v["parent"] == rig.parent.id and v["portrait"] and v["voice"] == "v1" for v in rig.seen.values())
+    assert sorted(v["lines"] for v in rig.seen.values()) == [["A1", "A2"], ["B1", "B2"]]
     # The parent's bill is its chapters' bills, line for line, and the result names each chapter.
     assert sorted(line.item for line in job.cost.lines) == ["ch1 take", "ch2 take"]
     assert job.cost.spent_usd == pytest.approx(5.0)
     assert [c["index"] for c in job.result["series"]["chapters"]] == [1, 2]
     assert job.result["series"]["seams"] == [60.0]
     assert job.result["agent"]["cost_usd"] == pytest.approx(1.4) and job.result["agent"]["turns"] == 15
-    assert (store.files_dir(parent.id) / "video.mp4").read_bytes() == b"joined"
-    report = (store.files_dir(parent.id) / "RUN_REPORT.md").read_text(encoding="utf-8")
+    assert (rig.store.files_dir(rig.parent.id) / "video.mp4").read_bytes() == b"joined"
+    report = rig.report()
     assert "report 1" in report and "report 2" in report
+    # A bed already there (an older plan made it, or a run before a restart) is used, not made again.
+    assert rig.joined_with == [rig.bed]
+    assert "Music: one bed under the whole video, made with the plan." in report
+
+
+@pytest.mark.asyncio
+async def test_the_music_bed_is_made_while_the_chapters_are_made(tmp_path, monkeypatch):
+    """Only the join needs the bed, so it is made beside the chapters: a slow or stuck music call
+    (one generated for 960 s on 2026-11-19 and held up every chapter) costs no time."""
+    from engine.jobs.models import JobStatus
+    from lib import fal_billing
+
+    rig = _series_rig(tmp_path, monkeypatch, bed=False)
+    calls = []
+
+    def make_bed(project_dir, prompt, seconds):
+        calls.append((prompt, seconds))
+        # It finishes only once both chapters are being made: had they waited for the music,
+        # this would never happen.
+        assert rig.both_started.wait(10)
+        (project_dir / "assets" / "audio" / "music.mp3").write_bytes(b"bed")
+        return {"ok": True, "usd": 0.10, "request_ids": ["m1"], "note": None}
+
+    monkeypatch.setattr(S, "make_music_bed", make_bed)
+    monkeypatch.setattr(fal_billing, "admin_key", lambda: "k")
+    monkeypatch.setattr(fal_billing, "fetch_events", lambda ids, since, key, **kw: {"m1": 0.1})
+    job = await rig.run()
+
+    assert job.status == JobStatus.COMPLETED, job.error
+    assert calls == [("A warm lo-fi bed, 86 bpm.", 120.0)]
+    assert rig.joined_with == [rig.bed]
+    line = next(line for line in job.cost.lines if line.item == "music bed (fal_lyria_music)")
+    assert line.usd == pytest.approx(0.1) and line.estimated is False  # checked against fal's billing
+    assert job.cost.spent_usd == pytest.approx(5.1)
+    assert "made alongside the chapters (1 call of the music tool)" in rig.report()
+    assert not any("music" in warning for warning in job.warnings)
+
+
+@pytest.mark.asyncio
+async def test_a_video_whose_music_cannot_be_made_is_finished_without_music(tmp_path, monkeypatch):
+    from engine.jobs.models import JobStatus
+
+    rig = _series_rig(tmp_path, monkeypatch, bed=False, plan_music=None)
+    calls = []
+
+    def make_bed(project_dir, prompt, seconds):
+        calls.append(prompt)
+        return {"ok": False, "error": "request 1: still generating after 92 s; request 2: still generating after 92 s"}
+
+    monkeypatch.setattr(S, "make_music_bed", make_bed)
+    monkeypatch.setattr(S, "MUSIC_PAUSE_SECONDS", 0)
+    job = await rig.run()
+
+    assert job.status == JobStatus.COMPLETED, job.error
+    # The plan described no music, so a default bed was asked for, three times.
+    assert calls == [S.DEFAULT_MUSIC_PROMPT] * S.MUSIC_CALLS
+    assert rig.joined_with == [None]
+    assert not any("music" in line.item for line in job.cost.lines)
+    assert "the music bed could not be made; the video was finished without music" in job.warnings
+    report = rig.report()
+    assert "Music: NONE. The music bed could not be made, so the video was finished without music." in report
+    assert "Music problem: call 3: request 1: still generating after 92 s" in report
+    assert "The plan described no music; a default bed was asked for." in report
+
+
+@pytest.mark.asyncio
+async def test_the_join_waits_only_briefly_for_a_bed_still_being_made(tmp_path, monkeypatch):
+    import threading
+
+    from engine.jobs.models import JobStatus
+
+    rig = _series_rig(tmp_path, monkeypatch, bed=False)
+    release = threading.Event()
+
+    def make_bed(project_dir, prompt, seconds):
+        release.wait(3)
+        return {"ok": False, "error": "late"}
+
+    monkeypatch.setattr(S, "make_music_bed", make_bed)
+    monkeypatch.setattr(S, "MUSIC_GRACE_SECONDS", 0.2)
+    try:
+        job = await rig.run()
+    finally:
+        release.set()
+
+    assert job.status == JobStatus.COMPLETED, job.error
+    assert rig.joined_with == [None]
+    assert "Music problem: still not made 0.2 s after the chapters were finished" in rig.report()
+
+
+@pytest.mark.asyncio
+async def test_no_music_is_made_when_the_client_turned_it_off(tmp_path, monkeypatch):
+    from engine.jobs.models import JobStatus
+
+    rig = _series_rig(tmp_path, monkeypatch, bed=False, plan_music=None, music=False)
+    monkeypatch.setattr(S, "make_music_bed", lambda *a: pytest.fail("no music was asked for"))
+    job = await rig.run()
+
+    assert job.status == JobStatus.COMPLETED, job.error
+    assert rig.joined_with == [None] and job.warnings == []
+    assert "Music: none (the client turned music off)." in rig.report()
+
+
+def test_the_bed_lands_in_place_only_when_it_is_whole(tmp_path, monkeypatch):
+    from tools.audio.fal_lyria_music import FalLyriaMusic
+    from tools.base_tool import ToolResult
+
+    asked = []
+
+    def made(self, inputs):
+        asked.append(inputs)
+        Path(inputs["output_path"]).write_bytes(b"track")
+        return ToolResult(success=True, data={"request_ids": ["m1"], "operator_note": "fal_lyria_music: resent"},
+                          cost_usd=0.1)
+
+    monkeypatch.setattr(FalLyriaMusic, "execute", made)
+    assert S.make_music_bed(tmp_path, "Lo-fi bed", 300) == {"ok": True, "usd": 0.1, "request_ids": ["m1"],
+                                                            "note": "fal_lyria_music: resent"}
+    assert (tmp_path / "assets" / "audio" / "music.mp3").read_bytes() == b"track"
+    assert not (tmp_path / "work" / "music" / "bed.mp3").exists()
+    # The tool asks for at most 170 s; the join loops the bed under a longer video.
+    assert asked[0]["duration_seconds"] == 170.0 and asked[0]["force_instrumental"] is True
+
+    def lost(self, inputs):
+        Path(inputs["output_path"]).write_bytes(b"half")
+        return ToolResult(success=False, error="fal.ai Lyria music generation failed: request 1: stuck")
+
+    monkeypatch.setattr(FalLyriaMusic, "execute", lost)
+    other = tmp_path / "other"
+    outcome = S.make_music_bed(other, "Lo-fi bed", 120)
+    assert outcome["ok"] is False and "request 1: stuck" in outcome["error"]
+    assert not (other / "assets" / "audio" / "music.mp3").exists()
+
+
+def test_the_plan_describes_the_music_and_the_engine_makes_it(tmp_path):
+    from pathlib import PurePosixPath
+
+    from engine.agent.brief import build_plan_brief
+
+    def brief(music):
+        return " ".join(build_plan_brief(prompt="x", references=[], project_dir=PurePosixPath("/data/projects/p"),
+                                         budget_usd=1.0, duration_seconds=120, chapter_seconds=60, chapters=2,
+                                         language="en", music=music).split())
+
+    on, off = brief(True), brief(False)
+    assert "Call NO music tool: the engine makes the track while the chapters are being made" in on
+    assert '"music": {"prompt": "..."}, "chapters"' in on and "fal_lyria_music" not in on
+    assert "Keep the music out of the client's Summary" in on and "(one portrait and the voice)" in on
+    assert "No music (the client turned it off)" in off and '"music": {' not in off
+
+    (tmp_path / "artifacts").mkdir()
+    plan = tmp_path / "artifacts" / "series.json"
+    plan.write_text(json.dumps({"music": {"prompt": "  Warm   lo-fi, 86 bpm. "}}), encoding="utf-8")
+    assert S.read_music(tmp_path) == "Warm lo-fi, 86 bpm."
+    plan.write_text(json.dumps({"music": "Driving synth-pop"}), encoding="utf-8")
+    assert S.read_music(tmp_path) == "Driving synth-pop"
+    plan.write_text(json.dumps({"chapters": []}), encoding="utf-8")
+    assert S.read_music(tmp_path) is None
 
 
 @needs_ffmpeg

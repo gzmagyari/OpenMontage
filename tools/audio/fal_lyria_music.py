@@ -12,9 +12,14 @@ What the model does, measured on three tracks (2026-11-10):
   simply cut; this tool asks for more than the video needs and reports what really came back;
 - a section plan with timestamps is followed in order (six asked, six returned), not to the
   second (an intro asked for 4 s ran 10 s);
-- it takes 26 to 33 s of model time;
 - asked for an instrumental it returns one, and says so: its ``lyrics`` field then holds
   section markers alone (``[[A0]]``, ``[[B1]]`` ...).
+
+How long it takes, from fal's own request log (47 requests on the account, 2026-11-10 to 19):
+generating takes 17 to 37 s (median 26 s), and waiting for a machine 0.4 s typically and 92 s
+at worst. One request started at once, generated for 960 s and then failed with a server error
+(2026-11-19; fal did not bill it). So a request queued or generating far past those figures is
+treated as stuck: it is cancelled and sent once more.
 """
 
 from __future__ import annotations
@@ -40,6 +45,16 @@ from tools.base_tool import (
     ToolStatus,
     ToolTier,
 )
+
+
+class _Lost(Exception):
+    """A request that will not deliver (stuck, or failed on fal's side): cancel it and send a
+    fresh one."""
+
+
+class _Refused(Exception):
+    """fal refused the request itself (its words, the key): the same request would be refused
+    again, so it is not sent twice."""
 
 
 class FalLyriaMusic(BaseTool):
@@ -137,7 +152,15 @@ class FalLyriaMusic(BaseTool):
     # fal bills one generation, whatever its length (billing events for three tracks, 2026-11-10).
     _PRICE_USD = 0.10
     _POLL_INTERVAL_SECONDS = 2
-    _MAX_WAIT_SECONDS = 600
+    # Past these a request is stuck (see the module notes): 2x the worst queue wait seen, and
+    # 2.5x the slowest generation.
+    _MAX_QUEUE_SECONDS = 180
+    _MAX_RUN_SECONDS = 90
+    _ATTEMPTS = 2
+    # Every attempt together, so a call always returns inside an agent's 10-minute command.
+    _MAX_TOTAL_SECONDS = 480
+    _MAX_STATUS_ERRORS = 5
+    _FETCH_TRIES = 3
     _INSTRUMENTAL = ("Instrumental only: no lead or backing vocals, no singing, no lyrics, no speech, "
                      "no choir, no humming, no vocal samples.")
     # Section markers ([[A0]]) and timings ([12.0:], [:]) are all an instrumental's `lyrics` holds.
@@ -194,6 +217,96 @@ class FalLyriaMusic(BaseTool):
         except (OSError, ValueError, subprocess.TimeoutExpired):
             return None
 
+    def _submit(self, requests: Any, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+        """Put one request in fal's queue; returns fal's answer with the addresses to follow it."""
+        try:
+            response = requests.post(self._QUEUE_URL, headers=headers, json=payload, timeout=30)
+        except Exception as exc:
+            raise _Lost(f"it could not be sent ({exc})") from exc
+        code = int(getattr(response, "status_code", 200) or 200)
+        if code >= 500 or code == 429:
+            raise _Lost(f"fal answered {code} when it was sent")
+        if code >= 400:
+            raise _Refused(f"fal.ai refused the request ({code}): {str(getattr(response, 'text', ''))[:600]}")
+        data = response.json()
+        if not isinstance(data, dict) or not data.get("status_url") or not data.get("response_url"):
+            raise _Lost("fal's answer gave no address to follow it")
+        return data
+
+    def _wait(self, requests: Any, headers: dict[str, str], queue_data: dict[str, Any],
+              deadline: float) -> dict[str, Any]:
+        """Follow one request to its result. Raises _Lost when it is stuck (queued or generating
+        past the limits, or past the call's deadline) or failed on fal's side, and _Refused when
+        fal refuses it."""
+        submitted = time.monotonic()
+        running_since: float | None = None
+        status_errors = 0
+        while True:
+            now = time.monotonic()
+            if now >= deadline:
+                raise _Lost(f"no result within the call's {self._MAX_TOTAL_SECONDS} s")
+            if running_since is None and now - submitted > self._MAX_QUEUE_SECONDS:
+                raise _Lost(f"waited {now - submitted:.0f} s in fal's queue without starting")
+            if running_since is not None and now - running_since > self._MAX_RUN_SECONDS:
+                raise _Lost(f"still generating after {now - running_since:.0f} s "
+                            "(a normal run takes under 40 s)")
+            time.sleep(self._POLL_INTERVAL_SECONDS)
+            try:
+                response = requests.get(queue_data["status_url"], headers=headers, timeout=20)
+                response.raise_for_status()
+                status = str(response.json().get("status") or "").upper()
+            except Exception as exc:
+                status_errors += 1
+                if status_errors >= self._MAX_STATUS_ERRORS:
+                    raise _Lost(f"its status could not be read ({exc})") from exc
+                continue
+            status_errors = 0
+            if status == "IN_PROGRESS":
+                if running_since is None:
+                    running_since = time.monotonic()
+            elif status == "COMPLETED":
+                break
+            elif status in {"FAILED", "CANCELLED", "ERROR"}:
+                raise _Lost(f"fal reported it {status.lower()}")
+
+        response, problem = None, ""
+        for fetch in range(self._FETCH_TRIES):
+            try:
+                response = requests.get(queue_data["response_url"], headers=headers, timeout=30)
+                break
+            except Exception as exc:  # the track exists: fetch it again, never generate it again
+                problem = str(exc)
+                if fetch + 1 < self._FETCH_TRIES:
+                    time.sleep(self._POLL_INTERVAL_SECONDS)
+        if response is None:
+            raise RuntimeError(f"the finished result could not be fetched ({problem})")
+        code = int(getattr(response, "status_code", 200) or 200)
+        text = str(getattr(response, "text", ""))
+        if code >= 500:
+            raise _Lost(f"it ended in a server error ({code}): {text[:300]}")
+        if code >= 400:
+            # fal's own words (a refused prompt, for one) instead of a bare status code.
+            raise _Refused(f"fal.ai result fetch failed ({code}): {text[:600]}")
+        data = response.json()
+        if not isinstance(data, dict):
+            raise _Lost("its result could not be read")
+        return data
+
+    @staticmethod
+    def _cancel(requests: Any, headers: dict[str, str], queue_data: dict[str, Any]) -> None:
+        """Ask fal to stop a request given up on, so it does not run on for nothing. Best effort:
+        nothing depends on it."""
+        url = str(queue_data.get("cancel_url") or "")
+        status_url = str(queue_data.get("status_url") or "")
+        if not url and status_url.endswith("/status"):
+            url = status_url[: -len("/status")] + "/cancel"
+        if not url:
+            return
+        try:
+            requests.put(url, headers=headers, timeout=15)
+        except Exception:
+            pass
+
     def execute(self, inputs: dict[str, Any]) -> ToolResult:
         api_key = self._get_api_key()
         if not api_key:
@@ -217,68 +330,74 @@ class FalLyriaMusic(BaseTool):
         import requests
 
         started = time.time()
+        deadline = time.monotonic() + self._MAX_TOTAL_SECONDS
         headers = {
             "Authorization": f"Key {api_key}",
             "Content-Type": "application/json",
         }
         instrumental = bool(inputs.get("force_instrumental", True))
         payload = {"prompt": self._model_prompt(inputs["prompt"], needed, instrumental)}
+        output_path = Path(inputs.get("output_path", "fal_lyria_music.mp3"))
+        lost: list[str] = []  # why each request given up on was given up
+        abandoned: list[str] = []  # their fal request ids, for the record
 
-        try:
-            submit_response = requests.post(
-                self._QUEUE_URL,
-                headers=headers,
-                json=payload,
-                timeout=30,
-            )
-            submit_response.raise_for_status()
-            queue_data = submit_response.json()
-            status_url = queue_data["status_url"]
-            response_url = queue_data["response_url"]
-
-            deadline = time.monotonic() + self._MAX_WAIT_SECONDS
-            while True:
-                if time.monotonic() >= deadline:
-                    return ToolResult(
-                        success=False,
-                        error="fal.ai music generation timed out while waiting in the queue",
-                        duration_seconds=round(time.time() - started, 2),
-                    )
-                time.sleep(self._POLL_INTERVAL_SECONDS)
-                status_response = requests.get(status_url, headers=headers, timeout=20)
-                status_response.raise_for_status()
-                status = status_response.json().get("status", "UNKNOWN")
-                if status == "COMPLETED":
-                    break
-                if status in {"FAILED", "CANCELLED"}:
-                    return ToolResult(
-                        success=False,
-                        error=f"fal.ai music generation {status.lower()}",
-                        duration_seconds=round(time.time() - started, 2),
-                    )
-
-            result_response = requests.get(response_url, headers=headers, timeout=30)
-            if result_response.status_code >= 400:
-                # fal's own words (a refused prompt, for one) instead of a bare status code.
-                raise RuntimeError(f"fal.ai result fetch failed ({result_response.status_code}): "
-                                   f"{str(result_response.text)[:600]}")
-            result_data = result_response.json()
-            audio_url = result_data["audio"]["url"]
-
-            audio_response = requests.get(audio_url, timeout=120)
-            audio_response.raise_for_status()
-            if not audio_response.content:
-                raise ValueError("Empty fal audio output")
-            output_path = Path(inputs.get("output_path", "fal_lyria_music.mp3"))
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_bytes(audio_response.content)
-        except Exception as exc:
-            safe_error = str(exc).replace(api_key, "[REDACTED]")
+        def failed(message: str, billed_id: str = "") -> ToolResult:
+            data: dict[str, Any] = {"attempts": attempt, "abandoned_request_ids": abandoned}
+            if billed_id:  # the track was made and billed, then lost on the way here
+                data["request_ids"] = [billed_id]
             return ToolResult(
                 success=False,
-                error=f"fal.ai Lyria music generation failed: {safe_error}",
+                error=f"fal.ai Lyria music generation failed: {message}".replace(api_key, "[REDACTED]"),
+                data=data,
+                cost_usd=self._PRICE_USD if billed_id else 0.0,
                 duration_seconds=round(time.time() - started, 2),
             )
+
+        attempt = 0
+        result_data: dict[str, Any] | None = None
+        queue_data: dict[str, Any] = {}
+        while result_data is None:
+            attempt += 1
+            queue_data = {}
+            try:
+                queue_data = self._submit(requests, headers, payload)
+                result_data = self._wait(requests, headers, queue_data, deadline)
+            except _Refused as exc:
+                return failed(str(exc))
+            except _Lost as exc:
+                request_id = str(queue_data.get("request_id") or "")
+                if queue_data:
+                    self._cancel(requests, headers, queue_data)
+                if request_id:
+                    abandoned.append(request_id)
+                lost.append(f"request {attempt}: {exc}")
+                if attempt >= self._ATTEMPTS or time.monotonic() >= deadline:
+                    return failed("; ".join(lost))
+            except Exception as exc:  # unforeseen: a paid call is never resent blind
+                return failed(str(exc))
+
+        request_id = str(queue_data.get("request_id") or "")
+        try:
+            audio_url = result_data["audio"]["url"]
+        except (KeyError, TypeError):
+            return failed("the result named no audio file", billed_id=request_id)
+        content, problem = b"", "no answer"
+        for fetch in range(self._FETCH_TRIES):
+            try:
+                audio_response = requests.get(audio_url, timeout=120)
+                audio_response.raise_for_status()
+                content = audio_response.content
+                if content:
+                    break
+                problem = "the audio file was empty"
+            except Exception as exc:
+                problem = str(exc)
+            if fetch + 1 < self._FETCH_TRIES:
+                time.sleep(self._POLL_INTERVAL_SECONDS)
+        if not content:
+            return failed(f"the track was made but could not be downloaded ({problem})", billed_id=request_id)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(content)
 
         actual = self._probe_seconds(output_path)
         words = self._sung_words(result_data.get("lyrics"))
@@ -302,10 +421,15 @@ class FalLyriaMusic(BaseTool):
             "output": str(output_path),
             "format": "mp3",
             # For the job's ledger: settlement checks the estimate against fal's billing by id.
-            "request_ids": [str(queue_data["request_id"])] if queue_data.get("request_id") else [],
+            "request_ids": [request_id] if request_id else [],
+            "attempts": attempt,
         }
         if notes:
             data["note"] = "; ".join(notes)
+        if lost:
+            data["abandoned_request_ids"] = abandoned
+            data["operator_note"] = (f"fal_lyria_music: {'; '.join(lost)}; given up and sent again, "
+                                     f"and request {attempt} made the track")
         return ToolResult(
             success=True,
             data=data,
