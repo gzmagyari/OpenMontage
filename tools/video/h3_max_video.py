@@ -49,7 +49,15 @@ class H3MaxVideo(FalMedia):
 
         return math.ceil(float(self._requested_seconds(inputs, endpoint)))
 
+    def execute(self, inputs):
+        from tools.job_options import with_job_tier
+
+        return super().execute(with_job_tier(inputs))
+
     def estimate_cost(self, inputs):
+        from tools.job_options import with_job_tier
+
+        inputs = with_job_tier(inputs)
         endpoint = self._route(inputs)[2]
         rate = self._billed_rate(endpoint, inputs)
         if rate is None:

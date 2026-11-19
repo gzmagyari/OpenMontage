@@ -22,7 +22,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from engine.agent.activity import ActivityFeed
-from engine.agent.brief import build_brief, build_post_prompt, build_revise_prompt, clean_style
+from engine.agent.brief import (build_brief, build_post_prompt, build_revise_prompt, clean_profile,
+                                clean_resolution, clean_style)
 from engine.agent.budget import BudgetMeter
 from engine.agent.session import (AgentAuthError, AgentSession, AgentUnavailable, RunOutcome,
                                   anthropic_api_key, cli_switches)
@@ -236,6 +237,44 @@ async def _download_reference(url: str, dest: Path) -> None:
         raise JobFailed("reference_download_failed", f"Could not download reference {url!r}: {exc}") from exc
 
 
+_VIDEO_REFERENCE_SUFFIXES = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"}
+_MAX_VIDEO_REFERENCES = 3
+_MAX_VIDEO_REFERENCE_SECONDS = 180.0
+
+
+def _media_duration_seconds(path: str) -> float | None:
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", path],
+            capture_output=True, text=True, timeout=60)
+        return float(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
+    except Exception:
+        return None
+
+
+async def _check_video_references(references: list[dict[str, Any]]) -> None:
+    """Supplied footage must be real, readable video within the caps (plans:
+    openmontage_profiles_resolution.md): at most 3 video references, each at most 3 minutes."""
+    videos = [ref for ref in references
+              if Path(ref["path"]).suffix.lower() in _VIDEO_REFERENCE_SUFFIXES
+              or ref.get("role") in ("footage", "screen_recording")]
+    if len(videos) > _MAX_VIDEO_REFERENCES:
+        raise JobFailed("too_many_video_references",
+                        f"At most {_MAX_VIDEO_REFERENCES} video references per job")
+    for ref in videos:
+        seconds = await asyncio.to_thread(_media_duration_seconds, ref["path"])
+        if seconds is None:
+            raise JobFailed("bad_reference",
+                            f"Video reference {Path(ref['path']).name!r} cannot be read as video")
+        if seconds > _MAX_VIDEO_REFERENCE_SECONDS:
+            raise JobFailed("bad_reference",
+                            f"Video reference {Path(ref['path']).name!r} runs {seconds:.0f}s; "
+                            f"the limit is {_MAX_VIDEO_REFERENCE_SECONDS:.0f}s")
+
+
 async def _resolve_references(ctx: JobContext, refs_dir: Path) -> list[dict[str, Any]]:
     from engine.assets import safe_filename
 
@@ -424,7 +463,8 @@ async def _run_agent_job(ctx: JobContext, *, prompt: str, project_dir: Path,
                          resume: str | None, fork: bool = False, exports_baseline: dict[str, int] | None = None,
                          cost_log_baseline: list[tuple[str, float]] | None = None,
                          claude_cost_baseline: float = 0.0,
-                         language: str = "en", style: str = "promote") -> dict[str, Any]:
+                         language: str = "en", style: str = "promote",
+                         profile: str = "ugc-ad") -> dict[str, Any]:
     settings = ctx.settings
     agent_dir = (ctx.job_dir / "agent").resolve()
     agent_dir.mkdir(parents=True, exist_ok=True)
@@ -696,7 +736,8 @@ async def _run_agent_job(ctx: JobContext, *, prompt: str, project_dir: Path,
         # session writes it in one short follow-up. Whatever becomes of that, the video stands.
         try:
             follow = await run_session(
-                build_post_prompt(project_dir=project_dir, language=language, style=style), outcome.session_id)
+                build_post_prompt(project_dir=project_dir, language=language, style=style,
+                                  profile=profile), outcome.session_id)
             # A resumed session reports its cost since it began: the later figure is the whole of it.
             outcome = dataclasses.replace(
                 outcome, total_cost_usd=max(outcome.total_cost_usd, follow.total_cost_usd),
@@ -826,6 +867,15 @@ async def run_video(ctx: JobContext) -> dict[str, Any]:
 
     ctx.set_stage("preparing", "resolving references", progress=3)
     references = await _resolve_references(ctx, refs_dir)
+    await _check_video_references(references)
+
+    # The job's profile and generation tier, where the paid tools find them (they run in the
+    # job's own box with OPENMONTAGE_PROJECT_DIR set): a take or clip call that does not name a
+    # resolution uses the job's tier instead of silently billing the 768P default on a 480p job.
+    profile = clean_profile(options.get("profile"))
+    resolution = clean_resolution(options.get("resolution"))
+    (project_dir / ".job.json").write_text(
+        json.dumps({"profile": profile, "resolution": resolution}), encoding="utf-8")
 
     brief = build_brief(
         prompt=ctx.job.request.get("prompt", ""),
@@ -837,6 +887,8 @@ async def run_video(ctx: JobContext) -> dict[str, Any]:
         captions=bool(options.get("captions", True)),
         music=bool(options.get("music", True)),
         style=clean_style(options.get("style")),
+        profile=profile,
+        resolution=resolution,
     )
     agent_dir = ctx.job_dir / "agent"
     agent_dir.mkdir(parents=True, exist_ok=True)
@@ -850,7 +902,7 @@ async def run_video(ctx: JobContext) -> dict[str, Any]:
     async with ctx.resource("agent", "agent session"):
         return await _run_agent_job(ctx, prompt=prompt, project_dir=project_dir, resume=resume,
                                     language=str(options.get("language") or "en"),
-                                    style=clean_style(options.get("style")))
+                                    style=clean_style(options.get("style")), profile=profile)
 
 
 def _read_text(path: Path) -> str | None:
@@ -918,7 +970,8 @@ async def run_resume(ctx: JobContext) -> dict[str, Any]:
         root = _root_options(store, parent)
         return await _run_agent_job(ctx, prompt=prompt, project_dir=project_dir, resume=resume, fork=fork,
                                     cost_log_baseline=baseline, claude_cost_baseline=claude_baseline,
-                                    language=str(root.get("language") or "en"), style=clean_style(root.get("style")))
+                                    language=str(root.get("language") or "en"), style=clean_style(root.get("style")),
+                                    profile=clean_profile(root.get("profile")))
 
 
 async def run_revise(ctx: JobContext) -> dict[str, Any]:
@@ -949,4 +1002,5 @@ async def run_revise(ctx: JobContext) -> dict[str, Any]:
         return await _run_agent_job(ctx, prompt=prompt, project_dir=project_dir, resume=own_session or session_id,
                                     fork=not own_session, exports_baseline=exports, cost_log_baseline=baseline,
                                     claude_cost_baseline=parent_claude,
-                                    language=str(root.get("language") or "en"), style=style)
+                                    language=str(root.get("language") or "en"), style=style,
+                                    profile=clean_profile(root.get("profile")))

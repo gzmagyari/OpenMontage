@@ -57,10 +57,48 @@ def presenter_card(job_key: str) -> str:
 STYLES = ("promote", "mention")
 DEFAULT_STYLE = "promote"
 
+# What kind of video this job makes (the job's `profile` option). "ugc-ad" is today's TikTok ad
+# recipe and the default - its brief is pinned byte-exact by tests/engine/test_brief_profiles.py,
+# so the live product's recipe cannot drift. "tiktok" keeps the 9:16 format with no ad framing:
+# the prompt's content drives the video and `style` is ignored. "youtube" is a wide 16:9 video
+# with retention pacing and YouTube post text.
+PROFILES = ("ugc-ad", "tiktok", "youtube")
+DEFAULT_PROFILE = "ugc-ad"
+
+# The generation tier (the job's `resolution` option): what the take and clip tools render at,
+# and the canvas size that goes with it. 768p keeps today's behavior (sources upscaled onto a
+# 1080-class canvas); 480p is the cheap test tier on a smaller canvas.
+RESOLUTIONS = ("768p", "480p")
+DEFAULT_RESOLUTION = "768p"
+_CANVAS = {  # (wide, resolution) -> "WxH"
+    (False, "768p"): "1080x1920", (False, "480p"): "720x1280",
+    (True, "768p"): "1920x1080", (True, "480p"): "1280x720",
+}
+# Price guidance the brief gives the agent for its cost log; keep in sync with
+# tools/avatar/fal_avatar._PLATES and tools/video/h3_max_video.unit_prices.
+_TAKE_RATE = {"768p": "$0.028/s at 768P", "480p": "$0.0175/s at 480P"}
+_CLIP_RATE = {"768p": "about $0.028 per output second at 768P", "480p": "about $0.0175 per output second at 480P"}
+
 
 def clean_style(value: Any) -> str:
     """A job's style as the brief understands it: an unknown or missing one is the default."""
     return value if value in STYLES else DEFAULT_STYLE
+
+
+def clean_profile(value: Any) -> str:
+    """A job's profile as the brief understands it: an unknown or missing one is the default."""
+    return value if value in PROFILES else DEFAULT_PROFILE
+
+
+def clean_resolution(value: Any) -> str:
+    """A job's generation tier: an unknown or missing one is the default (today's behavior)."""
+    value = str(value or "").lower()
+    return value if value in RESOLUTIONS else DEFAULT_RESOLUTION
+
+
+def canvas_size(profile: str, resolution: str) -> str:
+    """The composition canvas for a profile and tier, as the edit's `canvas.size` string."""
+    return _CANVAS[(clean_profile(profile) == "youtube", clean_resolution(resolution))]
 
 
 def _style_section(style: str) -> str:
@@ -93,8 +131,30 @@ video: leave that part out, and say so in one line of the summary.
 """
 
 
-def _post_text_rules(project: str, language: str, style: str) -> str:
+def _post_text_rules(project: str, language: str, style: str, profile: str = DEFAULT_PROFILE) -> str:
     """What the post text is and how it is written, for the brief and for the one follow-up."""
+    if clean_profile(profile) == "youtube":
+        return (
+            f"`{project}/artifacts/post.json`:\n"
+            '  `{"title": "...", "description": "...", "hashtags": ["...", "..."]}`, written in the video\'s\n'
+            f"  language ({language}). `title`: at most 100 characters, what the video gives the viewer, said\n"
+            "  the way they would search for it, with no hashtag and no clickbait it does not deliver.\n"
+            "  `description`: two to five short sentences, at most 1000 characters, opening on what the video\n"
+            "  covers and why it is worth watching, then any names, places or terms a viewer would search.\n"
+            "  `hashtags`: eight to twelve tags, each without the `#` and without spaces: the video's subject,\n"
+            "  the broader topic, and the specific things it shows. Nothing the video does not back up."
+        )
+    if clean_profile(profile) == "tiktok":
+        return (
+            f"`{project}/artifacts/post.json`:\n"
+            '  `{"title": "...", "description": "...", "hashtags": ["...", "..."]}`, written in the video\'s\n'
+            f"  language ({language}). `title`: at most 90 characters, the hook as a viewer would say it, with\n"
+            "  no hashtag in it. `description`: one to three short sentences, at most 300 characters, opening\n"
+            "  on the hook and saying what the video shows and why it is worth watching.\n"
+            "  `hashtags`: four to six, each without the `#` and without spaces: one or two broad ones the\n"
+            "  audience follows, the rest specific to what the video shows. Nothing in it that the video and\n"
+            "  the request do not back up."
+        )
     ending = ("like the video, it carries no call to action and no offer wording" if style == "mention"
               else "it may end on the video's call to action")
     return (
@@ -109,6 +169,9 @@ def _post_text_rules(project: str, language: str, style: str) -> str:
     )
 
 
+_FOOTAGE_ROLES = ("footage", "screen_recording")
+
+
 def _references_section(references: list[dict[str, Any]]) -> str:
     if not references:
         return ""
@@ -117,6 +180,14 @@ def _references_section(references: list[dict[str, Any]]) -> str:
         role = ref.get("role") or "reference"
         label = f" - {ref['label']}" if ref.get("label") else ""
         lines.append(f"- {ref['path']} - role: {role}{label}")
+    if any((ref.get("role") in _FOOTAGE_ROLES) for ref in references):
+        lines += ["", (
+            "The video references above are supplied FOOTAGE: free production material, already paid for.\n"
+            "Before planning, look at each one (extract a few frames and read them) and note what it shows.\n"
+            "Cut its best segments into the edit as b-roll wherever they cover a beat - the kit plays video\n"
+            "files directly - and frame a screen recording properly (a device frame, a slow push-in or pan,\n"
+            "never stretched to fill raw). Never spend provider money generating a shot the supplied footage\n"
+            "already covers, and name in the shot list which shots come from which reference.")]
     return "\n".join(lines) + "\n"
 
 
@@ -131,10 +202,42 @@ def build_brief(
     captions: bool = True,
     music: bool = True,
     style: str = DEFAULT_STYLE,
+    profile: str = DEFAULT_PROFILE,
+    resolution: str = DEFAULT_RESOLUTION,
 ) -> str:
     project = str(project_dir)
     style = clean_style(style)
-    closing_beat = "a deliberate closing beat" if style == "mention" else "a deliberate closing beat under the CTA"
+    profile = clean_profile(profile)
+    resolution = clean_resolution(resolution)
+    wide = profile == "youtube"
+    canvas = canvas_size(profile, resolution)
+    target_spec = f"wide 16:9, {canvas}" if wide else f"vertical 9:16, {canvas}"
+    tier_note = ("" if resolution == "768p" else
+                 " Generated at 480P: the take and clip tools default to this job's tier; do not ask for 768P.")
+    if profile == "ugc-ad":
+        closing_beat = ("a deliberate closing beat" if style == "mention"
+                        else "a deliberate closing beat under the CTA")
+    else:
+        closing_beat = "a deliberate closing beat"
+    presenter_lead = (
+        "A promotional or product video has an on-camera presenter delivering the key lines unless the\n"
+        "   request says otherwise." if profile == "ugc-ad" else
+        "The video has an on-camera presenter delivering the key lines when that serves the request; a\n"
+        "   voice-over-only video is fine when the request or the content calls for it.")
+    hook_rule = (
+        "7. The opening earns the watch: in the first ten seconds show or say exactly what the viewer\n"
+        "   gets, and then deliver it - a YouTube viewer clicks away in the first seconds, and the\n"
+        "   opening's promise must be kept." if wide else
+        "7. The hook matters: the first frame must work muted (a scroller decides in about one second).")
+    image_size_rule = ("`1536x1024`\n    for wide frames" if wide else "`1024x1536`\n    for vertical frames")
+    safe_profile = "none" if wide else "tiktok"
+    canvas_note = ("" if canvas == "1080x1920" else
+                   f' The edit\'s canvas is {{"size": "{canvas}", "fps": 30, "safe": "{safe_profile}"}} - the\n'
+                   "    staged skeleton starts at the TikTok default (1080x1920, safe \"tiktok\"): change it\n"
+                   "    before the first `kit check`.")
+    style_section = _style_section(style) if profile == "ugc-ad" else ""
+    take_rate = _TAKE_RATE[resolution]
+    clip_rate = _CLIP_RATE[resolution]
     card = presenter_card(project_dir.name or project)
     caption_rule = (
         "8. Word-level captions, burned in: the kit makes them from the script's exact words (rule "
@@ -166,10 +269,10 @@ standard decision log instead of asking. Work until the finished video is export
 
 {prompt.strip()}
 
-Target: vertical 9:16, 1080x1920, about {duration_seconds:g} seconds, language: {language}.
+Target: {target_spec}, about {duration_seconds:g} seconds, language: {language}.{tier_note}
 
 {_references_section(references)}
-{_style_section(style)}## Locked production decisions (do not revisit; record them as given)
+{style_section}## Locked production decisions (do not revisit; record them as given)
 
 1. Standard OpenMontage flow: read AGENT_GUIDE.md first and follow its routing for this request.
 2. If the request names a product, company, app or website: research it before writing a word of
@@ -179,8 +282,7 @@ Target: vertical 9:16, 1080x1920, about {duration_seconds:g} seconds, language: 
    already configured) under {project}/refs/ and use them wherever the video shows the product
    or its results: a real screenshot beats a generated look-alike. If the site cannot be
    reached, note it in a progress note and stay with claims so generic they cannot be wrong.
-3. A promotional or product video has an on-camera presenter delivering the key lines unless the
-   request says otherwise. The presenter for THIS run, unless the request or the product plainly
+3. {presenter_lead} The presenter for THIS run, unless the request or the product plainly
    needs someone else: {card}. Keep that exact person consistent in every shot, and never fall
    back to the stock look-alike presenter (young woman, shoulder-length brown hair, hoop
    earrings, window light) that unguided runs default to.
@@ -204,7 +306,7 @@ Target: vertical 9:16, 1080x1920, about {duration_seconds:g} seconds, language: 
 5. Every on-camera talking shot comes from tool `fal_avatar` - read its skill in
    `.agents/skills/fal-avatar/` before the first call and follow its audio contract and prompt
    rules. The default take model is `"h3max-turbo"` (one audio-conditioned acting generation
-   with native lips, $0.028/s at 768P; `"h3max"` is the same take on the full model at twice
+   with native lips, {take_rate}; `"h3max"` is the same take on the full model at twice
    the price). Reserve `"h3max-acting"` (adds a frame-accurate lip-sync
    pass, ~$0.26/s) for tight close-ups and lip-critical shots - and when QC finds a delivered
    take's lips wanting, prefer the lip-fix mode on THAT take (pass the take as `video_path`
@@ -214,11 +316,11 @@ Target: vertical 9:16, 1080x1920, about {duration_seconds:g} seconds, language: 
    Never use a video model's own generated speech; never add a second voice.
 6. Every scene moves - this is a video, not a slideshow. A scene not covered by an avatar take is
    animated from its still with tool `h3_max_video` (model `h3-max-turbo`, its default, operation
-   image_to_video, about $0.028 per output second at 768P; skill in `.agents/skills/minimax-h3/`): generate the still,
+   image_to_video, {clip_rate}; skill in `.agents/skills/minimax-h3/`): generate the still,
    then give it real subject and camera motion with a clear motion prompt. A slow pan or zoom
    over a static image is a last resort for when the budget is already spent, never the plan,
    and a fully static frame is allowed only as {closing_beat}.
-7. The hook matters: the first frame must work muted (a scroller decides in about one second).
+{hook_rule}
 {caption_rule}
 {music_rule}
 10. Compose with the video kit (its reference is preloaded at the end of AGENT_GUIDE.md; run
@@ -234,10 +336,9 @@ Target: vertical 9:16, 1080x1920, about {duration_seconds:g} seconds, language: 
     transition or clip-playback code and never run Remotion by hand: `kit check`, `kit sheet`
     and `kit render` do that. Write code only for the look and for a scene the kit truly lacks
     (`composition/src/scenes/`). The final video comes from `kit render` (BT.709 limited range,
-    H.264, 1080x1920, verified).
+    H.264, {canvas}, verified).{canvas_note}
 11. Every generated image (presenter portraits, product shots, scenes, cards) comes from tool
-    `openai_image` with `model: "{IMAGE_MODEL}"` and `quality: "{IMAGE_QUALITY}"`, size `1024x1536`
-    for vertical frames. Never another image tool or model, FLUX included. Describe a real phone
+    `openai_image` with `model: "{IMAGE_MODEL}"` and `quality: "{IMAGE_QUALITY}"`, size {image_size_rule}. Never another image tool or model, FLUX included. Describe a real phone
     photo: natural skin texture, real light, nothing retouched. Show only the client's own brand:
     no other real brand names, logos or labels, and leave a label blank when the brief doesn't
     give the brand (the model otherwise invents one, or uses a real one). Real photos and
@@ -291,7 +392,7 @@ Once the final video is rendered and checked, make the two things the client pos
   `{project}/exports/cover.jpg`. Take the second from your frame sheet: the presenter's face
   clear and the words on screen readable, the frame that would make someone tap this video in a
   grid. Look at the picture once.
-- The post text, as {_post_text_rules(project, language, style)}
+- The post text, as {_post_text_rules(project, language, style, profile)}
 
 ## Progress notes
 
@@ -328,13 +429,14 @@ not about how you work.
 """
 
 
-def build_post_prompt(*, project_dir: Path, language: str = "en", style: str = DEFAULT_STYLE) -> str:
+def build_post_prompt(*, project_dir: Path, language: str = "en", style: str = DEFAULT_STYLE,
+                      profile: str = DEFAULT_PROFILE) -> str:
     """The one follow-up a finished session gets when its video has no usable post text."""
     project = str(project_dir)
     return (
         "The video is finished and exported, but the text the client posts with it is missing or cannot "
         "be read. You are unattended: write it now, change nothing else in the project, and stop. Write "
-        f"{_post_text_rules(project, language, clean_style(style))}\n"
+        f"{_post_text_rules(project, language, clean_style(style), clean_profile(profile))}\n"
     )
 
 

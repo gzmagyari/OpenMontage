@@ -412,6 +412,9 @@ class FalAvatar(BaseTool):
         return at_480 if str(inputs.get("resolution") or "768P").upper() == "480P" else at_768
 
     def estimate_cost(self, inputs: dict[str, Any]) -> float:
+        from tools.job_options import with_job_tier
+
+        inputs = with_job_tier(inputs)
         seconds = self._audio_seconds(inputs)
         if seconds is None:
             audio_path = inputs.get("audio_path")
@@ -506,6 +509,9 @@ class FalAvatar(BaseTool):
 
     # -- execute -------------------------------------------------------------------------
     def execute(self, inputs: dict[str, Any]) -> ToolResult:
+        from tools.job_options import with_job_tier
+
+        inputs = with_job_tier(inputs)
         api_key = self._get_api_key()
         if not api_key:
             return ToolResult(success=False, error="No fal.ai API key found. " + self.install_instructions)

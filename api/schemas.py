@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ReferenceRole = Literal[
     "presenter", "person", "product", "logo", "style", "screenshot",
-    "before", "after", "background", "voice", "music", "other",
+    "before", "after", "background", "voice", "music", "footage", "screen_recording", "other",
 ]
 
 
@@ -30,10 +30,22 @@ class ReferenceIn(BaseModel):
 VideoStyle = Literal["promote", "mention"]
 
 
+VideoProfile = Literal["ugc-ad", "tiktok", "youtube"]
+VideoResolution = Literal["480p", "768p"]
+
+# Per-profile duration windows, seconds. "youtube" is capped at 5 minutes until the chaptered
+# long-form pipeline exists (plans: openmontage_profiles_resolution.md, 2026-11-19).
+PROFILE_DURATIONS: dict[str, tuple[float, float]] = {
+    "ugc-ad": (10, 60),
+    "tiktok": (10, 60),
+    "youtube": (30, 300),
+}
+
+
 class VideoOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    duration_seconds: float = Field(default=30, ge=10, le=60)
+    duration_seconds: float = Field(default=30, ge=10, le=300)
     language: str = Field(default="en", min_length=2, max_length=8)
     max_budget_usd: float | None = Field(default=None, gt=0, le=100)
     captions: bool = True
@@ -43,7 +55,24 @@ class VideoOptions(BaseModel):
         description="How the video speaks about the product. 'promote' is a direct ad that ends on a call "
                     "to action. 'mention' presents and praises the product just as fully, with no call to "
                     "action and no offer wording, spoken or on screen. A revision or a resume keeps the "
-                    "style of the video it continues.")
+                    "style of the video it continues. Ad profiles only; 'tiktok' and 'youtube' ignore it.")
+    profile: VideoProfile = Field(
+        default="ugc-ad",
+        description="What kind of video this is. 'ugc-ad' is the TikTok ad recipe (the default). "
+                    "'tiktok' is a 9:16 video driven by the prompt's content, with no ad framing. "
+                    "'youtube' is a wide 16:9 video (30-300 seconds).")
+    resolution: VideoResolution = Field(
+        default="768p",
+        description="The generation tier for takes and clips, and the canvas that goes with it. "
+                    "'768p' is the standard quality; '480p' is the cheap tier for tests.")
+
+    @model_validator(mode="after")
+    def _duration_fits_profile(self) -> "VideoOptions":
+        low, high = PROFILE_DURATIONS[self.profile]
+        if not (low <= self.duration_seconds <= high):
+            raise ValueError(
+                f"duration_seconds must be between {low:g} and {high:g} for the {self.profile!r} profile")
+        return self
 
 
 class VideoRequest(BaseModel):
