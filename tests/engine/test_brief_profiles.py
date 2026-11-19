@@ -63,7 +63,7 @@ def test_480p_tier_changes_canvas_prices_and_tool_default_note():
     brief = _build(resolution="480p")
     assert "Target: vertical 9:16, 720x1280" in brief
     assert "Generated at 480P" in brief
-    assert "$0.0175/s at 480P" in brief and "$0.028/s" not in brief
+    assert "$0.025/s at 480P" in brief and "$0.04/s at 768P" not in brief
     assert '"size": "720x1280", "fps": 30, "safe": "tiktok"' in brief
     wide = _build(profile="youtube", resolution="480p", duration_seconds=60)
     assert "Target: wide 16:9, 1280x720" in wide

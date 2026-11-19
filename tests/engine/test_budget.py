@@ -290,10 +290,10 @@ def test_the_real_avatar_tool_called_the_way_the_agent_calls_it_is_denied(tmp_pa
     assert "PAID-GENERATION BUDGET REACHED" in stdout and "fal_avatar" in stdout
     state = state_of(directory)
     assert state.spent_usd == 0.0
-    # 10 s of plate at $0.056 (the seconds asked for a 10 s line, which is what fal bills) and
-    # 10 s of lip-sync at $0.20: the real billed rates (billing events 2026-11-09 and 11-10).
-    # Was 0.85 on the stale table, and 2.616 while the plate was asked for a second longer.
-    assert state.denials[0]["tool"] == "fal_avatar" and state.denials[0]["estimate_usd"] == pytest.approx(2.56)
+    # 10 s of plate at $0.08 (the seconds asked for a 10 s line, which is what fal bills) and
+    # 10 s of lip-sync at $0.20: standard page rates since 2026-11-16 (the November promo rates,
+    # $0.056 + $0.20, quoted 2.56 here until 2026-11-19).
+    assert state.denials[0]["tool"] == "fal_avatar" and state.denials[0]["estimate_usd"] == pytest.approx(2.80)
     assert not Path(output).exists()
 
 

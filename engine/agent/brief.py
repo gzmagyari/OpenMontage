@@ -76,8 +76,8 @@ _CANVAS = {  # (wide, resolution) -> "WxH"
 }
 # Price guidance the brief gives the agent for its cost log; keep in sync with
 # tools/avatar/fal_avatar._PLATES and tools/video/h3_max_video.unit_prices.
-_TAKE_RATE = {"768p": "$0.028/s at 768P", "480p": "$0.0175/s at 480P"}
-_CLIP_RATE = {"768p": "about $0.028 per output second at 768P", "480p": "about $0.0175 per output second at 480P"}
+_TAKE_RATE = {"768p": "$0.04/s at 768P", "480p": "$0.025/s at 480P"}
+_CLIP_RATE = {"768p": "about $0.04 per output second at 768P", "480p": "about $0.025 per output second at 480P"}
 
 
 def clean_style(value: Any) -> str:
@@ -308,7 +308,7 @@ Target: {target_spec}, about {duration_seconds:g} seconds, language: {language}.
    rules. The default take model is `"h3max-turbo"` (one audio-conditioned acting generation
    with native lips, {take_rate}; `"h3max"` is the same take on the full model at twice
    the price). Reserve `"h3max-acting"` (adds a frame-accurate lip-sync
-   pass, ~$0.26/s) for tight close-ups and lip-critical shots - and when QC finds a delivered
+   pass, ~$0.28/s) for tight close-ups and lip-critical shots - and when QC finds a delivered
    take's lips wanting, prefer the lip-fix mode on THAT take (pass the take as `video_path`
    with its line's audio, +$0.20/s, no new plate) over regenerating. Generate each take from the
    PREPARED audio `kit voice` lists for it (`assets/audio/voice_<part>.wav`) with `trim_silence`

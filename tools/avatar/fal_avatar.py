@@ -124,11 +124,15 @@ class FalAvatar(BaseTool):
     # reconciles against billing events either way (lib/fal_billing).
     # native model key -> (fal endpoint, USD per second at 768P, USD per second at 480P)
     _PLATES: dict[str, tuple[str, float, float]] = {
-        "h3max-turbo": ("minimax/h3-max-turbo/image-to-video", 0.028, 0.0175),
-        "h3max": ("minimax/h3-max/image-to-video", 0.056, 0.035),
+        # fal's November promotion (30% off) ended 2026-11-15; standard page rates from
+        # 2026-11-16 are below. Billing events on 11-18 showed 768P takes billed at $0.03/s
+        # (under the page's $0.04): settlement reconciles every line to the billed actuals
+        # either way (lib/fal_billing), so these are the honest-but-safe estimates.
+        "h3max-turbo": ("minimax/h3-max-turbo/image-to-video", 0.04, 0.025),
+        "h3max": ("minimax/h3-max/image-to-video", 0.08, 0.05),
     }
     # The composite's plate stays on the full model: its lip-sync pass was only ever run on that.
-    _PLATE_ENDPOINT = "minimax/h3-max/image-to-video"          # $0.056/s at 768P, $0.035 at 480P
+    _PLATE_ENDPOINT = "minimax/h3-max/image-to-video"          # $0.08/s at 768P, $0.05 at 480P
     _SYNC_ENDPOINT = "minimax/h3-max/lip-sync/video-to-video"  # $0.05 per 0.25s unit = $0.20/s
     _SYNC_PER_S = 0.20
     _POLL_INTERVAL_SECONDS = 5

@@ -49,9 +49,9 @@ Target: vertical 9:16, 1080x1920, about 30 seconds, language: en.
 5. Every on-camera talking shot comes from tool `fal_avatar` - read its skill in
    `.agents/skills/fal-avatar/` before the first call and follow its audio contract and prompt
    rules. The default take model is `"h3max-turbo"` (one audio-conditioned acting generation
-   with native lips, $0.028/s at 768P; `"h3max"` is the same take on the full model at twice
+   with native lips, $0.04/s at 768P; `"h3max"` is the same take on the full model at twice
    the price). Reserve `"h3max-acting"` (adds a frame-accurate lip-sync
-   pass, ~$0.26/s) for tight close-ups and lip-critical shots - and when QC finds a delivered
+   pass, ~$0.28/s) for tight close-ups and lip-critical shots - and when QC finds a delivered
    take's lips wanting, prefer the lip-fix mode on THAT take (pass the take as `video_path`
    with its line's audio, +$0.20/s, no new plate) over regenerating. Generate each take from the
    PREPARED audio `kit voice` lists for it (`assets/audio/voice_<part>.wav`) with `trim_silence`
@@ -59,7 +59,7 @@ Target: vertical 9:16, 1080x1920, about 30 seconds, language: en.
    Never use a video model's own generated speech; never add a second voice.
 6. Every scene moves - this is a video, not a slideshow. A scene not covered by an avatar take is
    animated from its still with tool `h3_max_video` (model `h3-max-turbo`, its default, operation
-   image_to_video, about $0.028 per output second at 768P; skill in `.agents/skills/minimax-h3/`): generate the still,
+   image_to_video, about $0.04 per output second at 768P; skill in `.agents/skills/minimax-h3/`): generate the still,
    then give it real subject and camera motion with a clear motion prompt. A slow pan or zoom
    over a static image is a last resort for when the budget is already spent, never the plan,
    and a fully static frame is allowed only as a deliberate closing beat under the CTA.

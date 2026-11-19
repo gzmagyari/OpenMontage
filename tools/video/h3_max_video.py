@@ -24,11 +24,15 @@ class H3MaxVideo(FalMedia):
     # 768P bills 1.6x the base ($0.056/s for H3 Max image-to-video, $0.028/s for Turbo), which
     # the pricing API does not surface; _billed_rate applies it, and settlement reconciles
     # against billing events regardless (lib/fal_billing.py).
+    # fal's November promotion ended 2026-11-15: standard page rates from 2026-11-16
+    # (480P base; 768P bills 1.6x). Settlement still reconciles to billing events.
     unit_prices = {
-        "minimax/h3-max-turbo/image-to-video": 0.0175,
-        "minimax/h3-max-turbo/text-to-video": 0.0175,
-        "minimax/h3-max/image-to-video": 0.035,
-        "minimax/h3-max/text-to-video": 0.035,
+        "minimax/h3-max-turbo/image-to-video": 0.025,
+        "minimax/h3-max-turbo/text-to-video": 0.025,
+        "minimax/h3-max/image-to-video": 0.05,
+        "minimax/h3-max/text-to-video": 0.05,
+        # The reference route's post-promo rate is not published on the model page; kept at the
+        # last known figure until a billing event shows it.
         "minimax/h3-max/reference-to-video": 0.05,
     }
     _HI_RES_MULTIPLIER = 1.6
