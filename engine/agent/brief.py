@@ -354,10 +354,12 @@ Target: {target_spec}, about {duration_seconds:g} seconds, language: {language}.
    back to the stock look-alike presenter (young woman, shoulder-length brown hair, hoop
    earrings, window light) that unguided runs default to.
 4. If the video has a voice: audio first, ONE voice for the whole video, made for this video's
-   presenter. Write a short voice description: the speaker's age and gender, where they are from
-   (the natural accent of the video's language; another accent only when the request asks for
-   one), the sound of the voice and how they talk (a person talking to a friend on a phone
-   video, never an announcer). Never the name or the likeness of a real person. Then speak ALL
+   presenter. Write a short voice description OF THE PRESENTER (rule 3): their age, gender and
+   background as the card states them - a listener who heard the voice and then saw the person
+   should feel they match - where they are from (the natural accent of the video's language;
+   another accent only when the request asks for one), the sound of the voice and how they talk
+   (a person talking to a friend on a phone video, never an announcer). Never the name or the
+   likeness of a real person. Then speak ALL
    lines with ONE call of tool `voiceover_tts` (read its skill in `.agents/skills/voice-design/`
    before the call): `voice_description`, `gender` ("woman" or "man"), `age` (as your plan
    states it), `language` "{language}", and `lines`, each with its `id` from the edit (rule 10),
@@ -365,7 +367,9 @@ Target: {target_spec}, about {duration_seconds:g} seconds, language: {language}.
    speaks every line with it (about $0.07 for a 30 second script) and keeps the voice for this
    video; when no voice can be kept it still gives every line in ONE voice (the designed voice
    recorded in one piece, or a stock voice of the same gender and age) and says so in its
-   answer, which is fine: carry on, and keep it out of your notes and the summary. To speak a
+   answer, which is fine: carry on, keep it out of your progress notes and the client's Summary,
+   and record it in one line of the operator section of RUN_REPORT.md (the operator must know the
+   designed voice was not used). To speak a
    line again later, call it with just that line: it uses this video's voice. Then run
    `kit voice`: it tightens the pauses, times
    every word of the script and lays the lines end to end. Never hand-roll audio filters and
@@ -380,6 +384,9 @@ Target: {target_spec}, about {duration_seconds:g} seconds, language: {language}.
    with its line's audio, +$0.20/s, no new plate) over regenerating. Generate each take from the
    PREPARED audio `kit voice` lists for it (`assets/audio/voice_<part>.wav`) with `trim_silence`
    off, and save it at the path listed beside it: the word timings belong to that exact file.
+   The take's prompt holds the person MID-DELIVERY: already talking to the camera at the very
+   first frame. Never write an entrance, a pause, a glance, a beat or a "then" into a take
+   prompt - staging lives across cuts, never inside a take (takes whose lips start late, 2026-11-19).
    Never use a video model's own generated speech; never add a second voice.
 6. Every scene moves - this is a video, not a slideshow. A scene not covered by an avatar take is
    animated from its still with tool `h3_max_video` (model `h3-max-turbo`, its default, operation
@@ -438,8 +445,9 @@ the edit and the plan file and record the reason in the decision log and RUN_REP
 ## Quality bar
 
 - Review every generated take before using it: extract frames at the start and middle, check the
-  person's identity holds and the mouth moves during speech, and probe the audio level - a take
-  whose audio peaks near zero is broken. Reshoot a bad take at most once; prefer a reshoot over
+  person's identity holds and the mouth MOVES WITH THE FIRST WORDS (frames inside the first second
+  must show the mouth working; lips that start late make every cut look out of sync), and probe
+  the audio level - a take whose audio peaks near zero is broken. Reshoot a bad take at most once; prefer a reshoot over
   keeping a bad take.
 - Hold every other shot that shows the presenter, or part of them, against the portrait: the
   hair, the skin tone (hands included) and the clothes are the portrait's, or the shot is
