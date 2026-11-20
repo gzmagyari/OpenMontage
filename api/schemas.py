@@ -82,7 +82,10 @@ class VideoOptions(BaseModel):
         description="Enhanced realism: every photo made for the video (the presenter first) gets "
                     "PhotoRealify's realism pass, an image edit and then a 2x generative upscale, "
                     "before any take or clip is made from it. About a minute per image, five at a "
-                    "time. 'off' (the default) skips it; 'extreme' is the strongest.")
+                    "time. 'off' (the default) skips it; 'extreme' is the strongest. It adds about "
+                    "$0.15 per picture, about $1 per minute of video: raise max_budget_usd by that "
+                    "much (a 2-minute video: about $2), or the video can run out of budget before "
+                    "its last pictures and clips.")
 
     @model_validator(mode="after")
     def _duration_fits_profile(self) -> "VideoOptions":

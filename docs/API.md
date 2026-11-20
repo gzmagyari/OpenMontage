@@ -346,7 +346,10 @@ It reaches the outside through three sockets the API serves for that job only:
   HYBRID to the desk, which refuses input URLs that are not on the public internet, holds the call to
   the budget, runs it in a short-lived provider box (the keys and the network, but only this project
   and the agent box's `/tmp`), and writes the ledger in the job folder the box cannot see. Local
-  tools run in the agent box and are only noted, so the stage still follows what ran.
+  tools run in the agent box and are only noted, so the stage still follows what ran. A call
+  identical to one still running for the job (the same tool and inputs, as a batch script asking
+  for one picture from two places produces) waits for it and is handed its result at no cost; the
+  same call after the first has finished is a deliberate redo and runs again.
 - **Web proxy** (`webproxy.py`): the box's `HTTP(S)_PROXY`, for WebFetch and downloads. Public
   addresses on ports 80 and 443 only, checked after the name resolves; a byte budget per job and a
   `web.log` in the job folder.
@@ -449,6 +452,28 @@ through fal, chosen by the presenter's gender and age.
   slots and monthly counts.
 - The key under the name `ELEVENLABS_API_KEY` works too, but that name also switches on the direct
   ElevenLabs tools (single lines, music, soundtracks) for every job, on the same allowance.
+
+## Enhanced realism
+
+`options.realism` (`off` by default; `basic`, `high` or `extreme`) runs PhotoRealify's pipeline on
+every photo a video is made from, before any take or clip is made from it: an OpenAI image edit
+with the level's prompt (GPT Image 2.5 Sunburst, quality high, size auto), then fal's Topaz
+generative upscale (Wonder 3.5, 2x, PhotoRealify's face settings). The presenter portrait gets it
+first, so every take and every variant of the presenter starts from the realistic face. Graphics
+with text (screens of apps, diagrams, text cards, logos) are made with `realism: false`, and a
+transparent cut-out never gets it. The code is `tools/graphics/realism.py`; a test pins its prompts
+and settings to PhotoRealify's (`apps/upscale/backend/handler.py` in MultiSaaS).
+
+- **Time:** about a minute per picture, five at a time per job (the desk queues the rest). A
+  2-minute chaptered video took 12.6 minutes instead of 9.6.
+- **Cost:** about $0.13 to $0.15 per picture (the edit at the usage OpenAI reports, the upscale at
+  $0.08 per started 8 megapixels), about $1 per minute of video. **Raise `max_budget_usd` by about
+  that much when the option is on** (a 2-minute video: about $2 more), or the video can run out of
+  budget before its last pictures and clips. The pass's cost sits on each picture's own cost line.
+- **Failures:** each step gets three rounds within six minutes. A step that still fails leaves the
+  picture as generated (or realistic but not enlarged), and the job's warnings name it.
+- **Sizes:** the result is 3072x2048; the video models and image edits are sent a 2048-pixel copy
+  (`tools/media_inputs.py`).
 
 ## Design notes
 

@@ -228,6 +228,57 @@ def test_a_paid_call_that_never_finishes_still_counts_at_its_estimate(desk, tmp_
     assert job_ledger.summarize(job_ledger.read_entries(tmp_path)).spent_usd == 0.5
 
 
+def test_an_identical_call_that_comes_while_one_runs_shares_its_result(desk, tmp_path, monkeypatch):
+    """The realism test of 2026-11-20: a chapter's batch script asked for one picture from two
+    places at once, bought it twice and ran into its budget. The second call now waits for the
+    first and is handed its result: the same file, nothing bought twice."""
+    runs = []
+
+    async def slow_box(tool, inputs, cwd):
+        runs.append(dict(inputs))
+        await asyncio.sleep(0.05)
+        return {"success": True, "artifacts": ["p.png"], "cost_usd": 0.18,
+                "data": {"output": "p.png", "request_ids": ["r1"]}}
+
+    monkeypatch.setattr(desk, "_in_provider_box", slow_box)
+    same = {"tool": "fake_paid", "inputs": {"prompt": "the presenter holding a sock", "output_path": "p.png"}}
+
+    async def both():
+        return await asyncio.gather(desk._run(json.loads(json.dumps(same))), desk._run(json.loads(json.dumps(same))))
+
+    first, second = asyncio.run(both())
+    assert len(runs) == 1
+    assert first["cost_usd"] == 0.18 and first["data"]["request_ids"] == ["r1"]
+    assert second["success"] and second["cost_usd"] == 0.0 and second["artifacts"] == ["p.png"]
+    assert "nothing was bought twice" in second["data"]["shared"] and "request_ids" not in second["data"]
+    state = job_ledger.summarize(job_ledger.read_entries(tmp_path))
+    assert len(state.items) == 1 and state.spent_usd == pytest.approx(0.18)
+
+
+def test_the_same_call_after_the_first_finished_is_a_redo_and_runs(desk):
+    same = {"tool": "fake_paid", "inputs": {"prompt": "the presenter", "output_path": "p.png"}}
+    asyncio.run(desk._run(json.loads(json.dumps(same))))
+    asyncio.run(desk._run(json.loads(json.dumps(same))))
+    assert len(desk.ran) == 2  # a deliberate redo (a face that came out wrong) is bought again
+
+
+def test_different_calls_at_the_same_time_both_run(desk, monkeypatch):
+    async def slow_box(tool, inputs, cwd):
+        desk.ran.append((tool.name, inputs))
+        await asyncio.sleep(0.02)
+        return {"success": True, "data": {}, "cost_usd": 0.1}
+
+    monkeypatch.setattr(desk, "_in_provider_box", slow_box)
+
+    async def two():
+        return await asyncio.gather(
+            desk._run({"tool": "fake_paid", "inputs": {"prompt": "a kitchen", "output_path": "a.png"}}),
+            desk._run({"tool": "fake_paid", "inputs": {"prompt": "a bedroom", "output_path": "b.png"}}))
+
+    answers = asyncio.run(two())
+    assert len(desk.ran) == 2 and all(a["cost_usd"] == 0.1 for a in answers)
+
+
 class _FilePricedTool:
     """Priced by a file it is given, as a take is by its audio: no file, no price."""
     name = "fake_take"

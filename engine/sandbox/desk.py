@@ -63,6 +63,19 @@ def _failed(message: str) -> dict[str, Any]:
     return {"success": False, "data": {}, "artifacts": [], "error": message, "cost_usd": 0.0}
 
 
+def _shared(result: dict[str, Any]) -> dict[str, Any]:
+    """The result of a call handed to a second, identical call that came while it ran: the same
+    files, nothing billed twice (the provider's ids stay with the call that paid)."""
+    shared = dict(result)
+    data = dict(shared["data"]) if isinstance(shared.get("data"), dict) else {}
+    data.pop("request_ids", None)
+    data["shared"] = ("the same call was already running for this video; its result is used and "
+                      "nothing was bought twice")
+    shared["data"] = data
+    shared["cost_usd"] = 0.0
+    return shared
+
+
 class ToolDesk:
     def __init__(self, *, socket_path: Path, ledger_dir: Path, project_dir: Path, shared_tmp: Path,
                  specs_dir: Path, provider_env: dict[str, str], log_path: Path,
@@ -78,6 +91,8 @@ class ToolDesk:
         self.ro_paths = ro_paths or ["/usr", "/etc", str(REPO_ROOT), "/opt"]
         self.calls = 0
         self._realism_gate = asyncio.Semaphore(REALISM_IMAGE_CALLS_AT_ONCE)
+        # Paid calls running now, by tool and inputs: an identical call waits for the running one.
+        self._in_flight: dict[str, asyncio.Future] = {}
         self._server: asyncio.AbstractServer | None = None
         self._running: set[asyncio.subprocess.Process] = set()
         self._local_calls: dict[str, job_ledger.ToolCall] = {}
@@ -139,8 +154,6 @@ class ToolDesk:
 
     # -- paid tools: run here -----------------------------------------------------------------
     async def _run(self, request: dict[str, Any]) -> dict[str, Any]:
-        from tools.base_tool import _budget_quote
-
         name = str(request.get("tool") or "")
         inputs = request.get("inputs") if isinstance(request.get("inputs"), dict) else {}
         registry = await asyncio.to_thread(_tool_registry)
@@ -155,11 +168,38 @@ class ToolDesk:
             return _failed(f"{name} was not run: an input URL is not allowed ({exc}). Only public "
                            "internet addresses can be used.")
         cwd = str(request.get("cwd") or "")
+        seen = self._as_seen_from_here(inputs, cwd)
+        # A batch script can ask for one picture from two places at once (the realism test of
+        # 2026-11-20 bought two pictures twice that way and ran into its budget). An identical
+        # call that comes while the first is still running waits for it and shares its result;
+        # once the first has finished, the same call is a deliberate redo and runs again.
+        key = name + "\n" + json.dumps(seen, sort_keys=True, default=str)
+        running = self._in_flight.get(key)
+        if running is not None:
+            return _shared(await asyncio.shield(running))
+        future: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._in_flight[key] = future
+        try:
+            result = await self._run_paid(name, tool, inputs, cwd, seen)
+        except BaseException:
+            if not future.done():
+                future.set_result(_failed(f"{name} did not finish in the call this one waited for"))
+            raise
+        else:
+            if not future.done():
+                future.set_result(result)
+            return result
+        finally:
+            self._in_flight.pop(key, None)
+
+    async def _run_paid(self, name: str, tool: Any, inputs: dict[str, Any], cwd: str,
+                        seen: dict[str, Any]) -> dict[str, Any]:
+        from tools.base_tool import _budget_quote
         from tools.job_options import project_scope
 
         # The quote reads THIS job's options (its tier, its realism pass), not the API process's.
         with project_scope(self.project_dir):
-            estimate_usd, unpriced = _budget_quote(tool, self._as_seen_from_here(inputs, cwd))
+            estimate_usd, unpriced = _budget_quote(tool, seen)
         call = job_ledger.begin_call(self.ledger_dir, tool=name, provider=getattr(tool, "provider", None),
                                      inputs=inputs, estimate_usd=estimate_usd, unpriced=unpriced)
         if call.denied:
