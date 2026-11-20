@@ -39,6 +39,9 @@ LAUNCH = Path(__file__).with_name("launch.py")
 RUN_TOOL = Path(__file__).with_name("run_tool.py")
 REMOTE_RUNTIMES = {"api", "hybrid"}
 _MAX_REQUEST_BYTES = 32 * 1024 * 1024
+# Image calls carrying the realism pass (about a minute each) that run at once per job; the
+# rest wait for a free place (the owner's batches of five, 2026-11-20).
+REALISM_IMAGE_CALLS_AT_ONCE = 5
 
 _registry_lock = threading.Lock()
 _registry: Any = None
@@ -74,6 +77,7 @@ class ToolDesk:
         self.timeout_seconds = timeout_seconds
         self.ro_paths = ro_paths or ["/usr", "/etc", str(REPO_ROOT), "/opt"]
         self.calls = 0
+        self._realism_gate = asyncio.Semaphore(REALISM_IMAGE_CALLS_AT_ONCE)
         self._server: asyncio.AbstractServer | None = None
         self._running: set[asyncio.subprocess.Process] = set()
         self._local_calls: dict[str, job_ledger.ToolCall] = {}
@@ -151,13 +155,21 @@ class ToolDesk:
             return _failed(f"{name} was not run: an input URL is not allowed ({exc}). Only public "
                            "internet addresses can be used.")
         cwd = str(request.get("cwd") or "")
-        estimate_usd, unpriced = _budget_quote(tool, self._as_seen_from_here(inputs, cwd))
+        from tools.job_options import project_scope
+
+        # The quote reads THIS job's options (its tier, its realism pass), not the API process's.
+        with project_scope(self.project_dir):
+            estimate_usd, unpriced = _budget_quote(tool, self._as_seen_from_here(inputs, cwd))
         call = job_ledger.begin_call(self.ledger_dir, tool=name, provider=getattr(tool, "provider", None),
                                      inputs=inputs, estimate_usd=estimate_usd, unpriced=unpriced)
         if call.denied:
             return _failed(call.denied)
         self.calls += 1
-        result = await self._in_provider_box(tool, inputs, cwd)
+        if self.realism_gated(name, inputs):
+            async with self._realism_gate:
+                result = await self._in_provider_box(tool, inputs, cwd)
+        else:
+            result = await self._in_provider_box(tool, inputs, cwd)
         if result is None:
             return _failed(f"{name} did not finish (timed out or stopped). If the provider finished the "
                            "work it is still counted; do not repeat the call blindly.")
@@ -169,6 +181,16 @@ class ToolDesk:
                                request_ids=data.get("request_ids") if isinstance(data, dict) else None,
                                note=data.get("operator_note") if isinstance(data, dict) else None)
         return result
+
+    def realism_gated(self, name: str, inputs: dict[str, Any]) -> bool:
+        """Whether this call carries the realism pass, and so waits for one of the job's places."""
+        if name != "openai_image":
+            return False
+        from tools.graphics.realism import wants_realism
+        from tools.job_options import project_scope
+
+        with project_scope(self.project_dir):
+            return bool(wants_realism(inputs))
 
     def _as_seen_from_here(self, inputs: dict[str, Any], cwd: str) -> dict[str, Any]:
         """The call's inputs with each local path spelled so that THIS process finds the file.

@@ -29,6 +29,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from tools.media_inputs import model_ready_image
 from tools.provider_pricing import PriceQuoteRequired
 
 from tools.base_tool import (
@@ -544,7 +545,7 @@ class FalAvatar(BaseTool):
         # -- single-pass avatar models ---------------------------------------------------
         endpoint, per_second = self._MODELS[model]
         try:
-            image_url = inputs.get("image_url") or self._upload(Path(inputs["image_path"]), api_key)
+            image_url = inputs.get("image_url") or self._upload(model_ready_image(inputs["image_path"]), api_key)
             audio_url = inputs.get("audio_url") or self._upload(Path(inputs["audio_path"]), api_key)
         except Exception as exc:
             return ToolResult(success=False,
@@ -696,7 +697,7 @@ class FalAvatar(BaseTool):
                     payload = {
                         "prompt": inputs.get("prompt") or "The person talks straight into the camera, natural and "
                                                           "energetic, lips following the words of the soundtrack.",
-                        "image_url": inputs.get("image_url") or self._upload(Path(inputs["image_path"]), api_key),
+                        "image_url": inputs.get("image_url") or self._upload(model_ready_image(inputs["image_path"]), api_key),
                         "target_audio_url": job["plate_audio_url"],
                         "duration": duration,
                         "resolution": resolution,

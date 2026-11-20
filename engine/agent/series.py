@@ -29,7 +29,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from engine.agent.brief import build_plan_brief, clean_resolution
+from engine.agent.brief import build_plan_brief, clean_resolution, realism_on
 from engine.jobs.context import JobContext, JobFailed
 from engine.jobs.models import JobKind, JobStatus
 
@@ -455,6 +455,8 @@ async def run_series(ctx: JobContext) -> dict[str, Any]:
     language = str(options.get("language") or "en")
     music = bool(options.get("music", True))
     resolution = clean_resolution(options.get("resolution"))
+    realism = str(options.get("realism") or "off").lower()
+    realism = realism if realism_on(realism) else "off"
     project_dir = ctx.project_dir
     refs_dir = project_dir / "refs"
     refs_dir.mkdir(parents=True, exist_ok=True)
@@ -467,12 +469,13 @@ async def run_series(ctx: JobContext) -> dict[str, Any]:
         references = await R._resolve_references(ctx, refs_dir)
         await R._check_video_references(references)
         (project_dir / ".job.json").write_text(
-            json.dumps({"profile": "youtube", "resolution": resolution}), encoding="utf-8")
+            json.dumps({"profile": "youtube", "resolution": resolution, "realism": realism}),
+            encoding="utf-8")
         plan_budget = round(min(2.0, max(0.75, ctx.max_budget_usd * 0.15)), 2)
         brief = build_plan_brief(prompt=request.get("prompt", ""), references=references,
                                  project_dir=project_dir, budget_usd=plan_budget, duration_seconds=total,
                                  chapter_seconds=round(total / count, 1), chapters=count,
-                                 language=language, music=music)
+                                 language=language, music=music, realism=realism)
         agent_dir = ctx.job_dir / "agent"
         agent_dir.mkdir(parents=True, exist_ok=True)
         (agent_dir / "brief.md").write_text(brief, encoding="utf-8")

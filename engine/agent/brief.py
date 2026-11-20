@@ -185,6 +185,24 @@ _SPOKEN_LINES = (
 )
 
 
+def realism_on(realism: str | None) -> bool:
+    """Whether a job asked for PhotoRealify's realism pass (options.realism)."""
+    return str(realism or "").lower() in ("basic", "high", "extreme")
+
+
+_REALISM_NOTE = (
+    "\n    ENHANCED REALISM is on for this video: every picture `openai_image` makes comes back after"
+    "\n    PhotoRealify's realism pass (the tool does it: about a minute per picture, five at a time)."
+    "\n    So ask for all the pictures you need at once, before anything else, and start the takes"
+    "\n    from the portrait the moment it exists. Graphics with text (screens of apps, diagrams, text"
+    "\n    cards, logos) are made with `\"realism\": false`; a transparent cut-out never gets the pass."
+)
+_REALISM_PORTRAIT_NOTE = (
+    "\n   ENHANCED REALISM is on: the portrait comes back after PhotoRealify's realism pass (about a"
+    "\n   minute), so call it at the same time as the voice of step 4."
+)
+
+
 def _spoken_lines(first: str, rest: str) -> str:
     """The spoken-line rule, indented for where it goes."""
     return "\n".join((first if n == 0 else rest) + line for n, line in enumerate(_SPOKEN_LINES))
@@ -275,6 +293,7 @@ def build_plan_brief(
     chapters: int,
     language: str = "en",
     music: bool = True,
+    realism: str = "off",
 ) -> str:
     """The brief of a segmented video's PLAN stage (engine/agent/series.py): one director decides
     everything that must be the same across the whole video - script, presenter, voice, look,
@@ -283,6 +302,7 @@ def build_plan_brief(
     card = presenter_card(project_dir.name or project)
     words = int(round(duration_seconds * 2.8))
     spoken_rule = _spoken_lines("   ", "   ")
+    portrait_note = _REALISM_PORTRAIT_NOTE if realism_on(realism) else ""
     music_step = (
         "6. THE MUSIC, described once for the whole video. Call NO music tool: the engine makes the\n"
         "   track while the chapters are being made. In the plan file of step 7 put\n"
@@ -330,7 +350,7 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
 3. THE PRESENTER, once: {card} (unless the request or the subject plainly needs someone else).
    Generate the portrait with tool `openai_image`, `model: "{IMAGE_MODEL}"`, `quality:
    "{IMAGE_QUALITY}"`, size `1536x1024`, a real phone photo of that person talking to the camera,
-   saved as `{project}/assets/images/portrait.png`. Look at it once.
+   saved as `{project}/assets/images/portrait.png`. Look at it once.{portrait_note}
 4. THE VOICE, once, for THAT presenter. Write a short voice description of the presenter (their age,
    gender and background as above - a listener who heard the voice and then saw the person should
    feel they match; the natural accent of the video's language; a creator talking to camera, quick,
@@ -390,9 +410,11 @@ def build_brief(
     profile: str = DEFAULT_PROFILE,
     resolution: str = DEFAULT_RESOLUTION,
     chapter: dict[str, Any] | None = None,
+    realism: str = "off",
 ) -> str:
     project = str(project_dir)
     style = clean_style(style)
+    realism_note = _REALISM_NOTE if realism_on(realism) else ""
     chapter_section = _chapter_section(chapter, project) if chapter else ""
     profile = clean_profile(profile)
     resolution = clean_resolution(resolution)
@@ -603,7 +625,7 @@ Target: {target_spec}, about {duration_seconds:g} seconds, language: {language}.
     no other real brand names, logos or labels, and leave a label blank when the brief doesn't
     give the brand (the model otherwise invents one, or uses a real one). Real photos and
     screenshots downloaded from the client's own site are references, not generated images: use
-    them as they are.
+    them as they are.{realism_note}
     One presenter, one source picture: generate the presenter's portrait first, and make every
     other picture that shows the presenter or any part of them (their hands, an arm, a shoulder,
     their back, a view over their shoulder) FROM that portrait - the same tool with

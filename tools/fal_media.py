@@ -234,6 +234,10 @@ class FalMedia(BaseTool):
         if paths:
             import mimetypes, base64
 
+            from tools.media_inputs import model_ready_image
+
+            # A picture enlarged by the realism pass goes reduced: the request carries it inline.
+            paths = [str(model_ready_image(p)) for p in paths]
             refs = [
                 "data:"
                 + (mimetypes.guess_type(p)[0] or "image/png")

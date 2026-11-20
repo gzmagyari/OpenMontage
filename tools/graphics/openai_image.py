@@ -101,6 +101,14 @@ class OpenAIImage(BaseTool):
             "mask_path": {"type": "string"},
             "background": {"type": "string", "enum": ["auto", "opaque", "transparent"]},
             "output_compression": {"type": "integer", "minimum": 0, "maximum": 100},
+            "realism": {
+                "type": "boolean",
+                "description": "When the job asks for enhanced realism, every image gets PhotoRealify's "
+                               "realism pass before the call returns (about a minute; "
+                               "tools/graphics/realism.py). false skips it for this image: graphics with "
+                               "text (screens of apps, diagrams, text cards, logos). A transparent "
+                               "cut-out never gets it.",
+            },
         },
     }
 
@@ -171,6 +179,14 @@ class OpenAIImage(BaseTool):
                       + usage["output_tokens"] * rates["image_output"]) / 1_000_000, 6)
 
     def estimate_cost(self, inputs: dict[str, Any]) -> float:
+        from tools.graphics.realism import PASS_QUOTE_USD, wants_realism
+
+        image_cost = self._image_estimate(inputs)
+        if wants_realism(inputs):
+            return round(image_cost + PASS_QUOTE_USD * inputs.get("n", 1), 4)
+        return image_cost
+
+    def _image_estimate(self, inputs: dict[str, Any]) -> float:
         # gpt-image-2 per-image pricing at 1024x1024 (non-square sizes run
         # slightly cheaper): https://developers.openai.com/api/docs/guides/image-generation
         if inputs.get("model", "gpt-image-2") != "gpt-image-2":
@@ -241,6 +257,12 @@ class OpenAIImage(BaseTool):
                     params[key] = inputs[key]
             with ExitStack() as stack:
                 if paths:
+                    if not inputs.get("mask_path"):
+                        # A source enlarged by the realism pass goes reduced (a mask must keep
+                        # the size of its image, so a masked edit sends the originals).
+                        from tools.media_inputs import model_ready_image
+
+                        paths = [str(model_ready_image(path)) for path in paths]
                     params["image"] = [
                         stack.enter_context(open(path, "rb")) for path in paths
                     ]
@@ -276,25 +298,39 @@ class OpenAIImage(BaseTool):
         usage = (response.usage.model_dump() if getattr(response, "usage", None)
                  and hasattr(response.usage, "model_dump") else None)
         if model == "gpt-image-2":
-            cost, cost_status = self.estimate_cost(inputs), "estimated"
+            cost, cost_status = self._image_estimate(inputs), "estimated"
         else:
             cost = self._usage_cost(usage)
             cost_status = "usage_priced" if cost is not None else "usage_reported_unpriced"
             if cost is None:
-                cost = self.estimate_cost(inputs)  # never bill a paid call as free
+                cost = self._image_estimate(inputs)  # never bill a paid call as free
+        data = {
+            "provider": "openai",
+            "model": model,
+            "prompt": prompt,
+            "output": outputs[0],
+            "outputs": outputs,
+            "images_generated": len(outputs),
+            "operation": mode,
+            "usage": usage,
+            "cost_status": cost_status,
+        }
+        # Enhanced realism (the job's option): PhotoRealify's pass on every picture, before
+        # anything downstream sees it. Its cost joins the call's; a failed step keeps the picture.
+        from tools.graphics.realism import REALISM_MODEL, realify_all, wants_realism
+
+        level = wants_realism(inputs)
+        if level:
+            passes = realify_all([Path(path) for path in outputs], level)
+            cost = round(cost + sum(item.cost_usd for item in passes), 6)
+            data["realism"] = {"level": level, "model": REALISM_MODEL,
+                               "images": [item.as_dict() for item in passes]}
+            notes = [item.note for item in passes if item.note]
+            if notes:
+                data["operator_note"] = "openai_image realism pass: " + "; ".join(notes)
         return ToolResult(
             success=True,
-            data={
-                "provider": "openai",
-                "model": model,
-                "prompt": prompt,
-                "output": outputs[0],
-                "outputs": outputs,
-                "images_generated": len(outputs),
-                "operation": mode,
-                "usage": usage,
-                "cost_status": cost_status,
-            },
+            data=data,
             artifacts=outputs,
             cost_usd=cost,
             duration_seconds=round(time.time() - start, 2),

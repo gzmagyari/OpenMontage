@@ -77,6 +77,12 @@ class VideoOptions(BaseModel):
         default="768p",
         description="The generation tier for takes and clips, and the canvas that goes with it. "
                     "'768p' is the standard quality; '480p' is the cheap tier for tests.")
+    realism: Literal["off", "basic", "high", "extreme"] = Field(
+        default="off",
+        description="Enhanced realism: every photo made for the video (the presenter first) gets "
+                    "PhotoRealify's realism pass, an image edit and then a 2x generative upscale, "
+                    "before any take or clip is made from it. About a minute per image, five at a "
+                    "time. 'off' (the default) skips it; 'extreme' is the strongest.")
 
     @model_validator(mode="after")
     def _duration_fits_profile(self) -> "VideoOptions":

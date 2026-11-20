@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from engine.agent.activity import ActivityFeed
 from engine.agent.brief import (build_brief, build_post_prompt, build_revise_prompt, clean_profile,
-                                clean_resolution, clean_style)
+                                clean_resolution, clean_style, realism_on)
 from engine.agent.budget import BudgetMeter
 from engine.agent.session import (AgentAuthError, AgentSession, AgentUnavailable, RunOutcome,
                                   anthropic_api_key, cli_switches)
@@ -894,8 +894,12 @@ async def run_video(ctx: JobContext) -> dict[str, Any]:
     # resolution uses the job's tier instead of silently billing the 768P default on a 480p job.
     profile = clean_profile(options.get("profile"))
     resolution = clean_resolution(options.get("resolution"))
+    # Enhanced realism (options.realism): openai_image reads it here and runs PhotoRealify's
+    # pass on every photo it makes (tools/graphics/realism.py).
+    realism = str(options.get("realism") or "off").lower()
+    realism = realism if realism_on(realism) else "off"
     (project_dir / ".job.json").write_text(
-        json.dumps({"profile": profile, "resolution": resolution}), encoding="utf-8")
+        json.dumps({"profile": profile, "resolution": resolution, "realism": realism}), encoding="utf-8")
 
     brief = build_brief(
         prompt=ctx.job.request.get("prompt", ""),
@@ -910,6 +914,7 @@ async def run_video(ctx: JobContext) -> dict[str, Any]:
         profile=profile,
         resolution=resolution,
         chapter=chapter,
+        realism=realism,
     )
     if chapter:
         # The whole video's look: staged now so the plan's tokens replace the starter's.
