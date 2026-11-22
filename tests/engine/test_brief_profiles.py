@@ -68,10 +68,11 @@ def test_youtube_profile_is_wide_with_its_own_post_rules():
 
 
 def test_tiktok_profile_keeps_the_format_but_drops_the_ad_framing():
+    # The general recipe has a text of its own (tests/engine/test_brief_general.py).
     brief = _build(profile="tiktok")
     assert "Target: vertical 9:16, 1080x1920" in brief
     assert "A promotional or product video has an on-camera presenter" not in brief
-    assert "The hook matters" in brief
+    assert "## What this video is: the request decides" in brief
     assert "## The style of this video" not in _build(profile="tiktok", style="mention")
 
 

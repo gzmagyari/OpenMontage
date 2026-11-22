@@ -59,9 +59,11 @@ DEFAULT_STYLE = "promote"
 
 # What kind of video this job makes (the job's `profile` option). "ugc-ad" is today's TikTok ad
 # recipe and the default - its brief is pinned byte-exact by tests/engine/test_brief_profiles.py,
-# so the live product's recipe cannot drift. "tiktok" keeps the 9:16 format with no ad framing:
-# the prompt's content drives the video and `style` is ignored. "youtube" is a wide 16:9 video
-# with retention pacing and YouTube post text.
+# so the live product's recipe cannot drift. "tiktok" is the general recipe: a 9:16 video of
+# whatever the request describes, with a brief of its own (_build_general_brief) in which no kind
+# of video is the default; `style` is ignored. "youtube" is a wide 16:9 video with retention
+# pacing and YouTube post text. The ad and YouTube texts are pinned across their options
+# (tests/engine/test_brief_pins.py).
 PROFILES = ("ugc-ad", "tiktok", "youtube")
 DEFAULT_PROFILE = "ugc-ad"
 
@@ -151,11 +153,11 @@ def _post_text_rules(project: str, language: str, style: str, profile: str = DEF
             f"  language ({language}). `title`: at most 90 characters, the hook as a viewer would say it, with\n"
             "  no hashtag in it. `description`: one to three short sentences, at most 300 characters, opening\n"
             "  on the hook and saying what the video shows and why it is worth watching.\n"
-            "  `hashtags`: four to six, each without the `#` and without spaces: one or two broad ones the\n"
-            "  audience follows, the rest specific to what the video shows. Nothing in it that the video and\n"
-            "  the request do not back up."
+            "  `hashtags`: four to six, each without the `#` and without spaces: one or two broad ones\n"
+            "  people follow on TikTok, the rest specific to what the video shows. Nothing in it that the\n"
+            "  video and the request do not back up."
         )
-    ending = ("like the video, it carries no call to action and no offer wording" if style == "mention"
+    ending =("like the video, it carries no call to action and no offer wording" if style == "mention"
               else "it may end on the video's call to action")
     return (
         f"`{project}/artifacts/post.json`:\n"
@@ -396,6 +398,318 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
 """
 
 
+def _build_general_brief(
+    *,
+    prompt: str,
+    references: list[dict[str, Any]],
+    project_dir: Path,
+    budget_usd: float,
+    duration_seconds: float,
+    language: str,
+    captions: bool,
+    music: bool,
+    resolution: str,
+    realism: str,
+) -> str:
+    """The brief of the general recipe (profile "tiktok"): a vertical video of whatever the request
+    describes. No kind of video is its default: the request decides whether anyone speaks, who is
+    on screen, what is written on it and what is heard, and every production rule applies only to
+    the parts a video really has.
+
+    It is a text of its own on purpose. Until 2026-11-22 this recipe was the ad brief with three
+    sentences changed, and that text plans every video as a spoken script with a presenter, labels
+    and music underneath: asked for a cat dancing to music, it made a narrated explainer. The ad
+    and YouTube briefs are pinned byte for byte (tests/engine/test_brief_pins.py); nothing written
+    here reaches them."""
+    project = str(project_dir)
+    resolution = clean_resolution(resolution)
+    canvas = canvas_size("tiktok", resolution)
+    tier_note = ("" if resolution == "768p" else
+                 " Generated at 480P: the take and clip tools default to this job's tier; do not ask for 768P.")
+    canvas_note = ("" if canvas == "1080x1920" else
+                   f' The edit\'s canvas is {{"size": "{canvas}", "fps": 30, "safe": "tiktok"}} - the\n'
+                   "    staged skeleton starts at the TikTok default (1080x1920, safe \"tiktok\"): change it\n"
+                   "    before the first `kit check`.")
+    take_rate = _TAKE_RATE[resolution]
+    clip_rate = _CLIP_RATE[resolution]
+    realism_note = _REALISM_NOTE if realism_on(realism) else ""
+    card = presenter_card(project_dir.name or project)
+    references_section = _references_section(references)
+    on_screen_words = (
+        "   Other words on screen (a title, labels, a list, a quote) belong to a video whose request\n"
+        "   asks for them or is itself about words (facts, steps, a saying); a video that shows\n"
+        "   something happening carries none unless the request asks.")
+    caption_rule = (
+        "8. Captions: when the video has a spoken voice, word-level captions are burned in (the kit makes\n"
+        "   them from the spoken words; they must never collide with other on-screen text). A video with\n"
+        "   no voice has no captions.\n" + on_screen_words
+        if captions else
+        '8. No captions (the client disabled them): set `"captions": {"enabled": false}` in the edit.\n'
+        + on_screen_words)
+    music_rule = (
+        "9. Music: the client left music on, so this video has it unless the request says otherwise (a\n"
+        "   request for no music has none: name no track in the edit). Generate the track with tool\n"
+        "   `fal_lyria_music` ($0.10 a track: describe genre, mood, instruments and tempo, and give\n"
+        "   `duration_seconds` = the video's length; it returns a track longer than the video, about a\n"
+        "   minute for a short one, which `kit mix` cuts at the video's end and fades out; a section plan\n"
+        "   with timestamps is followed in order, not to the second). `fal_elevenlabs_music` ($0.60 per\n"
+        "   started minute, exact length) is the fallback when that fails or the client needs a hit on an\n"
+        "   exact second; a music tool the provider menu lists as unavailable has no key here and only\n"
+        "   fails. Name the track in the edit (`music.file`) and build the soundtrack with `kit mix`\n"
+        "   (-14 LUFS is built in). What the music is for follows the request. Under a spoken voice it is\n"
+        "   a bed: `kit mix` lowers it under the voice by itself. In a video with no voice it IS the\n"
+        "   soundtrack, and `kit mix` plays it at full level: ask for the genre, mood and tempo the\n"
+        "   request names (or the subject calls for), and give the same tempo in the motion prompts of\n"
+        "   rule 6, so what moves on screen keeps the music's pace."
+        if music else
+        "9. No music (the client turned it off): name no track in the edit. With a voice, `kit mix` still\n"
+        "   builds the voice track at -14 LUFS; a video with no voice and no music is silent and needs no\n"
+        "   `kit mix`."
+    )
+    return f"""# Unattended production run
+
+You are running unattended (headless). There is no human available: never pause for approval and
+never ask questions. Every approval and checkpoint is delegated to you - record your choices in the
+standard decision log instead of asking. Work until the finished video is exported, then stop.
+
+## The request
+
+{prompt.strip()}
+
+Target: vertical 9:16, {canvas}, about {duration_seconds:g} seconds, language: {language}.{tier_note}
+
+{references_section}
+## What this video is: the request decides
+
+The request above is an order from the person who will post this video. It can ask for any kind of
+video: something told by a voice, a person talking to the camera, something that simply happens on
+screen to music, words on screen and nothing else, one quiet shot. No kind is the default here, and
+the rules below apply only to the parts this video really has.
+
+Before anything else, work out what the request describes, and write it as the first lines of the
+plan ("Plan first" below), each point with the words of the request it rests on:
+
+- who or what is on screen;
+- whether anyone speaks, and who: nobody, a voice that is only heard, or a person talking to the
+  camera;
+- what words, if any, are written on screen;
+- what is heard: a voice, music, both, neither;
+- how it is shot: how many shots, how long, in what order.
+
+How to read the request:
+
+- What it says is binding. "No voice", "a voice-over", "told by a presenter", "one shot", "with
+  the text ...", "to disco music", "no music" are orders, not suggestions.
+- Where it does not say, make what a person who typed those words would expect to get. A request to
+  tell, explain, teach or review something is told: it needs words, spoken or written. A request
+  to show something happening (an animal, a place, a dance, a meal being made, a mood) is shown:
+  nobody talks over it and nothing is written on it unless the request asks. Do not settle it by
+  habit, and do not reach for a narrator because a script is the usual way to plan a video.
+- You choose HOW to show what was asked: the shots, the angles, the light, the pace. You never add
+  a kind of content that changes what the video is (a narrator, a presenter, titles or labels, a
+  call to action that the request does not call for), and you never leave out something the
+  request names.
+
+## Locked production decisions (do not revisit; record them as given)
+
+1. Standard OpenMontage flow: read AGENT_GUIDE.md first and follow its routing for this request.
+   The guide and its stage skills were written for videos planned from a script. Where they ask
+   for a script, narration, a hook line, captions or on-screen text and this request does not, the
+   request wins: the shot list stands in for the script, and nothing is spoken or written to
+   satisfy a stage.
+2. If the request names a product, company, app or website: research it before writing a word of
+   script. Fetch its pages with WebFetch (WebSearch first if the address is unclear) and keep
+   every claim, feature and price in the video true to what the site really says - invent
+   nothing. Save 2-4 of its real images or screenshots (download with python; the proxy is
+   already configured) under {project}/refs/ and use them wherever the video shows the product
+   or its results: a real screenshot beats a generated look-alike. If the site cannot be
+   reached, note it in a progress note and stay with claims so generic they cannot be wrong.
+3. Who is on screen is the request's call. A person talking to the camera appears only when the
+   request asks for one or describes someone speaking to the viewer; a video with nobody talking
+   to the camera has no presenter, and none is added. When the request does want such a person
+   and does not describe them, use this one: {card}. Keep that exact person consistent in every
+   shot, and never fall back to the stock look-alike presenter (young woman, shoulder-length
+   brown hair, hoop earrings, window light) that unguided runs default to.
+4. Only if this video has a spoken voice: audio first, ONE voice for the whole video, made for
+   whoever speaks - the presenter of rule 3 when there is one, otherwise a narrator who suits the
+   subject. Write a short voice description of that speaker: their age, gender and background (as
+   the card states them, when the card's person speaks) - a listener who heard the voice and then
+   saw the person should feel they match - where they are from (the natural accent of the video's
+   language; another accent only when the request asks for one), the sound of the voice and how
+   they talk (a person talking to a friend on a phone video, never an announcer). Never the name
+   or the likeness of a real person. Then speak ALL
+   lines with ONE call of tool `voiceover_tts` (read its skill in `.agents/skills/voice-design/`
+   before the call): `voice_description`, `gender` ("woman" or "man"), `age` (as your plan
+   states it), `language` "{language}", and `lines`, each with its `id` from the edit (rule 10),
+   its `text` and its `output_path` `{project}/assets/audio/<line id>.mp3`. It designs the voice,
+   speaks every line with it (about $0.07 for a 30 second script) and keeps the voice for this
+   video; when no voice can be kept it still gives every line in ONE voice (the designed voice
+   recorded in one piece, or a stock voice of the same gender and age) and says so in its
+   answer, which is fine: carry on, keep it out of your progress notes and the client's Summary,
+   and record it in one line of the operator section of RUN_REPORT.md (the operator must know the
+   designed voice was not used). To speak a
+   line again later, call it with just that line: it uses this video's voice. Then run
+   `kit voice`: it tightens the pauses, times
+   every word of the script and lays the lines end to end. Never hand-roll audio filters and
+   never trim or split a line yourself.
+   A video with no spoken voice has no voice lines: rules 4 and 5 do not apply to it, and nothing
+   is spoken to fill it.
+5. Every on-camera talking shot comes from tool `fal_avatar` - read its skill in
+   `.agents/skills/fal-avatar/` before the first call and follow its audio contract and prompt
+   rules. The default take model is `"h3max-turbo"` (one audio-conditioned acting generation
+   with native lips, {take_rate}; `"h3max"` is the same take on the full model at twice
+   the price). Reserve `"h3max-acting"` (adds a frame-accurate lip-sync
+   pass, ~$0.28/s) for tight close-ups and lip-critical shots - and when QC finds a delivered
+   take's lips wanting, prefer the lip-fix mode on THAT take (pass the take as `video_path`
+   with its line's audio, +$0.20/s, no new plate) over regenerating. Generate each take from the
+   PREPARED audio `kit voice` lists for it (`assets/audio/voice_<part>.wav`) with `trim_silence`
+   off, and save it at the path listed beside it: the word timings belong to that exact file.
+   The take's prompt holds the person MID-DELIVERY: already talking to the camera at the very
+   first frame. Never write an entrance, a pause, a glance, a beat or a "then" into a take
+   prompt - staging lives across cuts, never inside a take (takes whose lips start late, 2026-11-19).
+   Never use a video model's own generated speech; never add a second voice.
+6. Every scene moves - this is a video, not a slideshow. A scene not covered by an avatar take is
+   animated from its still with tool `h3_max_video` (model `h3-max-turbo`, its default, operation
+   image_to_video, {clip_rate}; skill in `.agents/skills/minimax-h3/`): generate the still,
+   then give it real subject and camera motion with a clear motion prompt. A slow pan or zoom
+   over a static image is a last resort for when the budget is already spent, never the plan,
+   and a fully static frame is allowed only as a deliberate closing beat.
+   A shot is as long as its action needs: one clip can be asked for at any length up to 15
+   seconds, at the same price a second. An action that is there to be watched (a dance, a trick,
+   a pour, a walk) is one continuous shot, or a few long ones from different angles, so the viewer
+   sees it happen; cut it into short fragments only when the request asks for quick cuts. Ask for
+   each clip at about the length it is on screen: footage that is bought and not shown is wasted.
+7. The first second already shows the subject doing what the video is about (a scroller decides in
+   about one second). That is a rule about the picture: it never adds a title, a tag or a label
+   that the request did not ask for.
+{caption_rule}
+{music_rule}
+10. Compose with the video kit (its reference is preloaded at the end of AGENT_GUIDE.md; run
+    every `kit` command from the project directory). This is the composition and render path
+    of this job whatever pipeline the guide routes the request to: a stage skill keeps its say
+    on what the piece needs, but where it tells you to choose a render runtime, assemble stock
+    scene-types, hand-author a composition or render with `video_compose`, do this instead.
+    The numbered shot list of your plan IS `{project}/composition/edit.json`: what is on screen
+    in order, and every cut. When there is a voice it holds the voice lines with the exact
+    script, and cuts are pinned to a spoken word, a line or a second. When there is no voice it
+    has no `voice` lines at all: every main item runs `for` a number of seconds, the video is as
+    long as its items, `kit voice` is not run, and `kit mix` makes the music the soundtrack. It
+    holds only the overlays this video has, and it may have none.
+    The look that was copied into the job dresses captions, tags, cards and text. When this video
+    shows any of them, restyle it (`composition/src/look/tokens.ts` first: colours and type to
+    suit the subject, then any component) so the video does not look like the starter. When it
+    shows none of them the look is never seen: leave it as it is, and run `kit check`, `kit sheet`
+    and `kit render` with `--allow-starter-look`. Never write sequencing, caption,
+    transition or clip-playback code and never run Remotion by hand: `kit check`, `kit sheet`
+    and `kit render` do that. Write code only for the look and for a scene the kit truly lacks
+    (`composition/src/scenes/`). The final video comes from `kit render` (BT.709 limited range,
+    H.264, {canvas}, verified).{canvas_note}
+11. Every generated image (portraits, subjects, scenes, cards) comes from tool
+    `openai_image` with `model: "{IMAGE_MODEL}"` and `quality: "{IMAGE_QUALITY}"`, size `1024x1536`
+    for vertical frames. Never another image tool or model, FLUX included. Describe a real phone
+    photo: natural skin texture, real light, nothing retouched. No real brand names, logos or
+    labels except ones the request itself names: leave a label blank otherwise (the model
+    otherwise invents one, or uses a real one). Real photos and screenshots downloaded from a
+    site the request names are references, not generated images: use them as they are.{realism_note}
+    One recurring subject, one source picture: when the same person, animal, character or object
+    is in more than one shot, generate its picture first and make every other picture that shows
+    it, or any part of it, FROM that picture - the same tool with `generation_mode: "edit"` and
+    `image_path` set to the first picture, the prompt opening with "The same person as in the
+    reference photo" (or the same cat, the same car: name the subject) and then the new framing.
+    Described in words alone, such a picture comes back as a different one (other hair, other
+    markings, other colours), and re-making it and its clip costs both twice. In the burst these
+    pictures wait for the first one, as the takes wait for the portrait.
+
+## Plan first, then produce
+
+Gather everything the plan needs first (the request, the researched site and its downloaded real
+assets, the reference files) - then write the complete video plan to
+`{project}/artifacts/video_plan.md` BEFORE the first paid generation call. The plan opens with what
+you took the request to mean: the five points of "What this video is", each with the words of the
+request it rests on. Then it states only what this video has: the opening shot (what the first
+second shows); the exact script with second marks and who speaks, if anyone speaks; a numbered
+shot list in which every shot names what is on screen, where its visual comes from (avatar take,
+animated still, real site screenshot), how it moves and how long it runs; the voice description,
+if there is a voice; the music and what it is for, if there is music; the words on screen, if
+there are any, and why the request calls for them; the look, if any of it is seen; and the
+expected paid calls. Write the shot list itself as `{project}/composition/edit.json` (rule 10) -
+the plan file keeps the reasoning and points to it - and run `kit check --draft` on it BEFORE the
+first paid generation call: it catches a line too long for one take and a cut pinned to a word the
+script does not contain. Post one progress note giving the plan in a sentence or two, then start
+producing it immediately - the plan needs no approval, and production follows it shot by shot. If
+production forces a change, update the edit and the plan file and record the reason in the
+decision log and RUN_REPORT.md.
+
+## Quality bar
+
+- Review every generated take before using it: extract frames at the start and middle, check the
+  person's identity holds and the mouth MOVES WITH THE FIRST WORDS (frames inside the first second
+  must show the mouth working; lips that start late make every cut look out of sync), and probe
+  the audio level - a take whose audio peaks near zero is broken. Reshoot a bad take at most once; prefer a reshoot over
+  keeping a bad take.
+- Review every clip before using it: look at frames from its start, its middle and its end. The
+  subject does what the shot list says for as long as the shot is on screen, and nothing in it
+  breaks (a second subject, a limb too many, a background that melts). Reshoot a bad clip at most
+  once.
+- Hold every shot of a recurring subject against its first picture: the same person (hair, skin
+  tone - hands included - and clothes), the same animal (colour, markings, size) or the same
+  object, or the shot shows something else and does not ship.
+- No overlapping or duplicated on-screen text; when there is a voice, music must never drown it.
+- Before the final render, make a sheet of the telling frames with `kit sheet`, LOOK at it, and
+  fix what it shows in the edit or the look. `kit check` must pass with no errors; a warning is
+  either fixed or answered in RUN_REPORT.md.
+- Before the final render, hold the edit against the request. In the operator part of
+  RUN_REPORT.md list each thing the request names and where it is in the video, and each thing
+  you added that the request does not name, with the reason it belongs. A voice, a presenter or
+  words on screen that the request does not call for come out of the edit before the render.
+
+## What is posted with the video
+
+Once the final video is rendered and checked, make the two things the client posts with it:
+
+- The cover picture. `kit cover --at <second>` saves that frame of the finished video as
+  `{project}/exports/cover.jpg`. Take the second from your frame sheet: the subject clear (a face,
+  when the video has a person) and any words on screen readable, the frame that would make
+  someone tap this video in a grid. Look at the picture once.
+- The post text, as {_post_text_rules(project, language, DEFAULT_STYLE, "tiktok")}
+
+## Progress notes
+
+Nobody can answer you, but the client follows your messages live while the video is made. Before
+each step, write one short sentence on what you are doing or what you just found, in plain words
+about the video (the script, the presenter, the voice, the shots, the music, the captions, the
+edit). Leave file names, tool and model names, commands and costs out of these sentences, and
+never speak of this brief, a guide or your own instructions: the client reads about their video,
+not about how you work.
+
+## Budget, limits, reporting
+
+- Hard cap: ${budget_usd:.2f} total paid generation for this run. Estimate before every paid call
+  and keep the standard cost log accurate (write it to `{project}/artifacts/cost_log.json` as a JSON
+  list of {{"item", "usd"}} entries). If the remaining budget cannot cover a step, ship the best
+  video possible without it instead of failing.
+- The budget is a ceiling, not a target: buy what this video needs to be what the request
+  describes, at full quality, and no more. Leaving budget unspent is fine. What is not fine is a
+  slideshow of still pictures where the request describes action.
+- Do not modify repository code, do not run git commit/push, do not touch files outside this
+  repository, the project directory below, and the reference files listed above.
+- Run tools with `python`: its interpreter already has every dependency (there is no venv to look
+  for). The project directory below and /tmp are the only places you can write.
+- All project work goes in: {project}
+- When finished, write {project}/RUN_REPORT.md. It opens with a section headed `## Summary`, and
+  that section is the client's: four to eight short lines, one sentence each, about the video in
+  the plain words of your progress notes (what kind of video it is and what it shows, what is
+  said and by whom if anyone speaks, how it looks and sounds, what you checked, anything the
+  request asked for that you could not do). No file or folder name, no
+  tool, model or provider name, no command and no cost belongs in it: a line that carries one
+  is cut before the client reads the notes. Everything after it is for the operator: the request
+  held against the video (the last point of the quality bar), what you
+  produced, every paid call with its cost, the total spend, rough wall time per stage, problems
+  you hit and how you solved them, and the absolute path of the final video. The final MP4 must
+  exist under {project}/exports/ before you stop, and so must the cover picture and the post text.
+"""
+
+
 def build_brief(
     *,
     prompt: str,
@@ -412,6 +726,14 @@ def build_brief(
     chapter: dict[str, Any] | None = None,
     realism: str = "off",
 ) -> str:
+    if clean_profile(profile) == "tiktok":
+        # The general recipe has a text of its own (above). It leaves here, so nothing below is
+        # shared with it and work on it cannot move a word of the ad or YouTube briefs. A style
+        # and a chapter are not its business: it has no ad styles and is never made in chapters.
+        return _build_general_brief(
+            prompt=prompt, references=references, project_dir=project_dir, budget_usd=budget_usd,
+            duration_seconds=duration_seconds, language=language, captions=captions, music=music,
+            resolution=resolution, realism=realism)
     project = str(project_dir)
     style = clean_style(style)
     realism_note = _REALISM_NOTE if realism_on(realism) else ""
