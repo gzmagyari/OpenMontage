@@ -16,7 +16,7 @@ from collections import deque
 from datetime import timedelta
 from typing import Any, Awaitable, Callable
 
-from engine.jobs.context import JobContext, JobFailed
+from engine.jobs.context import JobContext, JobFailed, JobStopped
 from engine.jobs.limits import Limits
 from engine.jobs.models import Job, JobError, JobKind, JobStatus, TERMINAL_STATUSES, new_id, utcnow
 from engine.jobs.store import JobStore
@@ -188,6 +188,15 @@ class JobManager:
         self._running[job_id].cancel()
         return job
 
+    def stop_requested(self, job_id: str) -> bool:
+        """Whether this running job is being stopped (kept to resume), not cancelled."""
+        return job_id in self._stop_requested
+
+    @property
+    def shutting_down(self) -> bool:
+        """The server is going down: running jobs are re-queued and come back at the next start."""
+        return self._stopping
+
     def _cancelled(self, job: Job) -> None:
         if job.id in self._stop_requested:
             self._stop_requested.discard(job.id)
@@ -316,6 +325,12 @@ class JobManager:
                 self.store.save(job, force=True)
             else:
                 self._cancelled(job)
+        except JobStopped as exc:
+            # The runner ended its own job as stopped: everything is kept, and a resume continues it.
+            ctx.log(f"STOPPED {exc.code}: {exc.message}")
+            self._stop_requested.discard(job.id)
+            job.stopped = True
+            self._finish(job, JobStatus.CANCELLED, JobError(code=exc.code, message=exc.message, retryable=True))
         except JobFailed as exc:
             ctx.log(f"FAILED {exc.code}: {exc.message}")
             self._finish(job, JobStatus.FAILED, JobError(code=exc.code, message=exc.message, retryable=exc.retryable))
@@ -377,6 +392,15 @@ class JobManager:
             if job.parent_job_id:
                 children.setdefault(job.parent_job_id, []).append(job)
 
+        # Every job under a chaptered video (its chapters and what was built on them, its resumes
+        # and its changes) -> the video's first job. They live and go together: a change made on
+        # the third day still joins the chapters made on the first.
+        family: dict[str, Job] = {}
+        for job in jobs:
+            if job.kind == JobKind.SERIES:
+                for member in self._descendants(job.id):
+                    family[member.id] = job
+
         def kept(job: Job, seen: frozenset[str] = frozenset()) -> bool:
             if job.id in seen:
                 return False
@@ -384,6 +408,9 @@ class JobManager:
                 return job.updated_at >= draft_cutoff
             if not job.is_terminal:
                 return True
+            root = family.get(job.id)
+            if root is not None and not seen:
+                return kept(root)
             built_on = children.get(job.id, [])
             if job.stopped and not any(child.kind == JobKind.RESUME for child in built_on):
                 return True

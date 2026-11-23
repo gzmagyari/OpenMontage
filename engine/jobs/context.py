@@ -29,6 +29,18 @@ class JobFailed(Exception):
         self.retryable = retryable
 
 
+class JobStopped(Exception):
+    """Raise from a runner to end the job stopped: cancelled, with ``stopped`` set, so its project,
+    its sessions and its cost so far are kept and POST /v1/jobs/{id}/resume continues it. For a run
+    that cannot go on but has made work worth keeping (a chaptered video with a chapter that could
+    not be made, or one whose budget cannot start its remaining chapters)."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
 class JobContext:
     def __init__(self, job: Job, store: "JobStore", limits: "Limits", settings: "Settings", services=None):
         self.job = job
