@@ -142,6 +142,22 @@ def test_subtitles_break_at_sentences_pauses_and_full_cues():
     assert all(cue["end"] > cue["start"] for cue in cues)
 
 
+def test_a_full_cue_ends_at_its_last_comma_and_not_in_the_middle_of_a_phrase():
+    text = ("Spread peanut butter on the Calmpaw mat, stick it to the tub wall, and your dog is too busy "
+            "licking to notice the bath.")
+    words = [{"text": t, "start": i * 0.3, "end": i * 0.3 + 0.25} for i, t in enumerate(text.split())]
+    texts = [cue["text"] for cue in subs.cues(words)]
+    assert texts == ["Spread peanut butter on the Calmpaw mat, stick it to the tub wall,",
+                     "and your dog is too busy licking to notice the bath."]
+    # No comma to fall back on: the cue is simply cut when it is full.
+    plain = [{"text": "word", "start": i * 0.2, "end": i * 0.2 + 0.15} for i in range(40)]
+    assert all(len(cue["text"]) <= subs.MAX_CHARS for cue in subs.cues(plain)) and len(subs.cues(plain)) >= 2
+    # A comma right at the start is no place to end a cue.
+    early = [{"text": t, "start": i * 0.2, "end": i * 0.2 + 0.15}
+             for i, t in enumerate(("Well, " + "word " * 30).split())]
+    assert subs.cues(early)[0]["text"].startswith("Well, word word")
+
+
 def test_the_srt_file_is_numbered_timed_and_two_lines_at_most(tmp_path: Path):
     words = subs.spoken_words(_voice(), offset=60.0)
     assert words[0]["start"] == 60.0

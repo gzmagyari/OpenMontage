@@ -16,6 +16,9 @@ LINE_CHARS = 42
 MAX_SECONDS = 6.0
 PAUSE_SECONDS = 0.7
 _SENTENCE_END = re.compile(r"[.!?…。！？][\"')\]]?$")
+_SOFT_END = re.compile(r"[,;:、，][\"')\]]?$")
+# A full cue is cut back to its last comma when that keeps at least this many words in it.
+_MIN_WORDS_BEFORE_COMMA = 3
 
 
 def spoken_words(voice: dict[str, Any], offset: float = 0.0) -> list[dict[str, Any]]:
@@ -40,11 +43,13 @@ def cues(words: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     current: list[dict[str, Any]] = []
 
-    def close() -> None:
-        if current:
-            out.append({"start": current[0]["start"], "end": current[-1]["end"],
-                        "text": " ".join(w["text"] for w in current)})
-            current.clear()
+    def close(count: int | None = None) -> None:
+        """End the cue after its first `count` words (all of them by default); the rest stay."""
+        taken = current[:count] if count else list(current)
+        if taken:
+            out.append({"start": taken[0]["start"], "end": taken[-1]["end"],
+                        "text": " ".join(w["text"] for w in taken)})
+            del current[:len(taken)]
 
     for word in words:
         if current:
@@ -52,8 +57,13 @@ def cues(words: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
             full = len(text) + 1 + len(word["text"]) > MAX_CHARS
             long = word["end"] - current[0]["start"] > MAX_SECONDS
             paused = word["start"] - current[-1]["end"] > PAUSE_SECONDS
-            if full or long or paused or _SENTENCE_END.search(current[-1]["text"]):
+            if paused or _SENTENCE_END.search(current[-1]["text"]):
                 close()
+            elif full or long:
+                # Out of room in the middle of a sentence: end the cue at its last comma, so a
+                # phrase is not cut in two ("...and your dog is / too busy licking").
+                commas = [i + 1 for i, w in enumerate(current[:-1]) if _SOFT_END.search(w["text"])]
+                close(commas[-1] if commas and commas[-1] >= _MIN_WORDS_BEFORE_COMMA else None)
         current.append(word)
     close()
     # A cue stays up a moment after its last word, never into the next cue, never under 0.7 s
