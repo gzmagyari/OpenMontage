@@ -105,8 +105,8 @@ What your prompt SHOULD contain (the creative brief):
   portrait is what `h3max-acting` animates — a sharp, well-lit, front-facing 9:16-croppable
   photo gives the best takes.
 
-Options you can set per job: `duration_seconds` (10–60), `language`, `max_budget_usd`,
-`captions` (bool), `music` (bool).
+Options you can set per job: `duration_seconds` (10-60 for the `ugc-ad` profile, 10-90 for
+`tiktok`, 30-300 for `youtube`), `language`, `max_budget_usd`, `captions` (bool), `music` (bool).
 
 ## 5. The API in one breath
 

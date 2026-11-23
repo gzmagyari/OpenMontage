@@ -34,10 +34,12 @@ VideoProfile = Literal["ugc-ad", "tiktok", "youtube"]
 VideoResolution = Literal["480p", "768p"]
 
 # Per-profile duration windows, seconds. "youtube" is capped at 5 minutes until the chaptered
-# long-form pipeline exists (plans: openmontage_profiles_resolution.md, 2026-11-19).
+# long-form pipeline exists (plans: openmontage_profiles_resolution.md, 2026-11-19). The general
+# "tiktok" recipe runs to 90 seconds since 2026-11-23: host videos that break out on TikTok run
+# just past a minute, and its creator payouts count only videos of a minute or more.
 PROFILE_DURATIONS: dict[str, tuple[float, float]] = {
     "ugc-ad": (10, 60),
-    "tiktok": (10, 60),
+    "tiktok": (10, 90),
     "youtube": (30, 300),
 }
 
@@ -61,9 +63,9 @@ class VideoOptions(BaseModel):
                     "style of the video it continues. Ad profiles only; 'tiktok' and 'youtube' ignore it.")
     profile: VideoProfile = Field(
         default="ugc-ad",
-        description="What kind of video this is. 'ugc-ad' is the TikTok ad recipe (the default). "
-                    "'tiktok' is a 9:16 video driven by the prompt's content, with no ad framing. "
-                    "'youtube' is a wide 16:9 video (30-300 seconds).")
+        description="What kind of video this is. 'ugc-ad' is the TikTok ad recipe (the default, 10-60 "
+                    "seconds). 'tiktok' is a 9:16 video driven by the prompt's content, with no ad framing "
+                    "(10-90 seconds). 'youtube' is a wide 16:9 video (30-300 seconds).")
     segmented: Literal["auto", "on", "off"] = Field(
         default="auto",
         description="Whether the video is made as chapters in parallel and then joined. 'auto' does "

@@ -111,6 +111,13 @@ def test_video_options_validate_duration_per_profile():
         VideoOptions(profile="ugc-ad", duration_seconds=90)
     with pytest.raises(ValueError):
         VideoOptions(duration_seconds=301)
+    # The general recipe runs to 90 seconds; the ad recipe stays at 60.
+    assert VideoOptions(profile="tiktok", duration_seconds=90).duration_seconds == 90
+    assert VideoOptions(profile="ugc-ad", duration_seconds=60).duration_seconds == 60
+    with pytest.raises(ValueError):
+        VideoOptions(profile="tiktok", duration_seconds=91)
+    with pytest.raises(ValueError):
+        VideoOptions(profile="ugc-ad", duration_seconds=61)
     assert VideoOptions().profile == "ugc-ad" and VideoOptions().resolution == "768p"
     # Captions default per profile: on for the TikTok formats, off for youtube.
     assert VideoOptions().captions is True
