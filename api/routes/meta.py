@@ -29,7 +29,7 @@ async def readyz(request: Request):
         "ffprobe": shutil.which("ffprobe") is not None,
         "node": shutil.which("node") is not None,
         "fal_key": bool(os.environ.get("FAL_KEY") or os.environ.get("FAL_AI_API_KEY")),
-        "anthropic_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
+        "anthropic_key": bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")),
         "data_dir_writable": os.access(settings.data_dir, os.W_OK),
     }
     problems = {}

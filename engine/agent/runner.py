@@ -26,7 +26,7 @@ from engine.agent.brief import (build_brief, build_post_prompt, build_revise_pro
                                 clean_resolution, clean_style, realism_on)
 from engine.agent.budget import BudgetMeter
 from engine.agent.session import (AgentAuthError, AgentSession, AgentUnavailable, RunOutcome,
-                                  anthropic_api_key, cli_switches)
+                                  anthropic_credential, cli_switches)
 from engine.jobs.context import JobContext, JobFailed
 from engine.jobs.models import CostLine
 from lib import fal_billing, job_ledger
@@ -672,7 +672,7 @@ async def _run_agent_job(ctx: JobContext, *, prompt: str, project_dir: Path,
                         claude_cap_usd=claude_cap_override or claude_cap * (1.0 if llm_upstream else 1.5),
                         cli_switches=switches, llm_upstream=llm_upstream,
                         api_key=(getattr(settings, "agent_llm_upstream_key", None)
-                                 if llm_upstream else anthropic_api_key(_repo_root())),
+                                 if llm_upstream else anthropic_credential(_repo_root())[1]),
                         warn=ctx.warn))
                 except SandboxUnavailable as exc:
                     raise JobFailed("agent_unavailable", f"The agent's box could not start: {exc}")

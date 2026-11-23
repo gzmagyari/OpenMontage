@@ -128,6 +128,16 @@ def anthropic_api_key(repo_root: Path) -> str:
     return api_key
 
 
+def anthropic_credential(repo_root: Path) -> tuple[str, str]:
+    """The env name and value the runtime authenticates with. A Claude subscription token
+    (CLAUDE_CODE_OAUTH_TOKEN, for a development host: the deployment serving clients uses the
+    API key) wins over the API key when both are set."""
+    token = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or _dotenv_value(repo_root, "CLAUDE_CODE_OAUTH_TOKEN")
+    if token:
+        return "CLAUDE_CODE_OAUTH_TOKEN", token
+    return "ANTHROPIC_API_KEY", anthropic_api_key(repo_root)
+
+
 def cli_switches() -> dict[str, str]:
     """The CLI behaviour every job needs, boxed or not."""
     return {
@@ -147,7 +157,8 @@ def session_env(repo_root: Path, extra: dict[str, str] | None = None) -> dict[st
     """An UNBOXED session's environment (development hosts and tests): scrubbed, keyed, venv on
     PATH. A boxed session gets its environment from engine/sandbox/box.py instead."""
     env = {key: value for key, value in os.environ.items() if not _SCRUB.match(key)}
-    env["ANTHROPIC_API_KEY"] = anthropic_api_key(repo_root)
+    credential_name, credential = anthropic_credential(repo_root)
+    env[credential_name] = credential
     fal_key = os.environ.get("FAL_KEY") or _dotenv_value(repo_root, "FAL_KEY")
     if fal_key:
         env["FAL_KEY"] = fal_key
@@ -277,9 +288,11 @@ class AgentSession:
                                "model": data.get("model"), "tools": len(data.get("tools") or [])})
                 # The auth self-check: the credential the runtime actually used.
                 source = data.get("apiKeySource")
-                if source and source != "ANTHROPIC_API_KEY":
+                expected = getattr(self, "_expected_auth", "ANTHROPIC_API_KEY")
+                if source and source != expected:
                     raise AgentAuthError(
-                        f"the session authenticated via {source!r}, not the provided ANTHROPIC_API_KEY")
+                        f"the session authenticated via {source!r}, not the provided credential "
+                        f"(the runtime should have reported {expected!r})")
             elif message.subtype == "api_retry":
                 data = message.data or {}
                 self._journal({"kind": "system", "text": f"API retry {data.get('attempt')}/"
@@ -331,6 +344,11 @@ class AgentSession:
     # -- run -------------------------------------------------------------------------
     async def run(self, prompt: str) -> RunOutcome:
         env = dict(self.box_env) if self.box_env is not None else session_env(self.repo_root, self.env_extra)
+        # The runtime names the credential it authenticated with: "ANTHROPIC_API_KEY" for an API
+        # key (a boxed session always, its box token stands in for one), "none" for a subscription
+        # token. Anything else is a stray login, and the self-check below refuses it.
+        self._expected_auth = ("none" if self.box_env is None and "CLAUDE_CODE_OAUTH_TOKEN" in env
+                               else "ANTHROPIC_API_KEY")
         options = ClaudeAgentOptions(
             cli_path=self.cli_path,
             settings=self.settings_json,

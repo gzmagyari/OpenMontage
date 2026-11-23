@@ -54,6 +54,23 @@ def _rates_for(model: Any) -> dict[str, float] | None:
 _SKIP_REQUEST = {"connection", "keep-alive", "proxy-authorization", "proxy-connection", "te", "trailer",
                  "transfer-encoding", "upgrade", "host", "content-length", "accept-encoding",
                  "x-api-key", "authorization"}
+_OAUTH_BETA = "oauth-2025-04-20"
+
+
+def _with_beta(headers: list[tuple[str, str]], beta: str) -> list[tuple[str, str]]:
+    """The headers with `beta` named in anthropic-beta (appended to the first such header, or as
+    a new one)."""
+    out: list[tuple[str, str]] = []
+    seen = False
+    for key, value in headers:
+        if key.lower() == "anthropic-beta" and not seen:
+            seen = True
+            if beta not in (part.strip() for part in value.split(",")):
+                value = f"{value},{beta}"
+        out.append((key, value))
+    if not seen:
+        out.append(("anthropic-beta", beta))
+    return out
 _SKIP_RESPONSE = {"connection", "keep-alive", "transfer-encoding", "content-length", "content-encoding",
                   "proxy-authenticate", "trailer", "upgrade"}
 
@@ -220,7 +237,13 @@ class ClaudeGateway:
                        model: Any = None) -> None:
         assert self._client is not None
         headers = [(k, v) for k, v in head.headers if k.lower() not in _SKIP_REQUEST]
-        headers += [("x-api-key", self._api_key), ("accept-encoding", "identity")]
+        if self._api_key.startswith("sk-ant-oat"):
+            # A Claude subscription token (development hosts) authenticates as a bearer and needs
+            # the OAuth beta named; the boxed CLI believes it holds an API key, so it is added here.
+            headers = _with_beta(headers, _OAUTH_BETA)
+            headers += [("authorization", f"Bearer {self._api_key}"), ("accept-encoding", "identity")]
+        else:
+            headers += [("x-api-key", self._api_key), ("accept-encoding", "identity")]
         self.requests += 1
         request = self._client.build_request(head.method, self._upstream + head.target, headers=headers,
                                              content=body or None)
