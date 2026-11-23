@@ -429,14 +429,16 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
    title of two to five words and the id of the line it starts on. The first starts on the
    video's first line, and none is shorter than ten seconds. A chapter's `note` is your direction
    to its director, four to seven sentences: what this chapter must SHOW (the pictures, screens
-   and examples), WHERE the presenter is in it (one to three settings that fit what is said
-   there, each named in a few exact words - "at a standing desk by a window", "on a morning
-   street with a coffee" - and in the same words wherever two chapters share one, so the video
-   moves through the places it talks about; a video about one object or one screen may stay in
-   one place), which of the register's devices fit it (a numbered list, a statement card, a
-   punch-in on which line, a joke), and its tone. For a numbered method, say which numbers the
-   chapter carries, each one's exact short name and how many there are in all: its director
-   shows them with the `NumberedStep` scene, so the numbers look the same in every chapter. For chapter
+   and examples), WHERE the presenter is seen in it (her main talking setting, named in a few
+   exact words - "at a standing desk by a window" - in the same words wherever two chapters
+   share it, plus the CUTAWAYS: for each thing she does that the chapter names, a few exact
+   words of her doing it - "going for a run on a morning street" - so the viewer sees what the
+   talk is about; the request and the script decide how many there are, and a video about one
+   object or one screen may have none), which of the register's devices fit it (a numbered
+   list, a statement card, a punch-in on which line, a joke), and its tone. For a numbered
+   method, say which numbers the chapter carries, each one's exact short name and how many
+   there are in all: its director shows them with the `NumberedStep` scene and uses those names
+   letter for letter, so the numbers and names look the same in every chapter. For chapter
    1, say what the hook shows.
 9. THE POST TEXT, as {_post_text_rules(project, language, DEFAULT_STYLE, "youtube")}
 10. `{project}/RUN_REPORT.md`, opening with a section headed `## Summary`: four to eight short lines
@@ -874,7 +876,9 @@ they bind every shot, overlay and transition:
   real meme, logo or third-party picture.
 - TEXT ON SCREEN is a device, not a subtitle: a `KineticText` statement beat for the claim that
   deserves its own card, a chunky lower-third (the look's Tag) for the presenter's intro and
-  for key terms. Big, few words, gone fast.
+  for key terms. Big, few words, gone fast. NEVER ACROSS THE SPEAKER'S FACE: a statement over
+  a take sits in the zone on the side the speaker is not on, low or high in the frame, or the
+  take gives way to a full-frame beat for it.
 - A NUMBERED METHOD SHOWS ITS NUMBERS. When the script counts steps (or habits, rules,
   mistakes), each one arrives big with its number and name on the word that names it, then
   rests as a small badge in a corner while it is explained: an overlay
@@ -885,7 +889,8 @@ they bind every shot, overlay and transition:
   `corner` "top-left" or "top-right" for the badge; `hold` seconds before it settles. As a
   main item (`{"scene": "NumberedStep", "props": {...}, "for": 1.6}`) it is a full-frame title
   beat. Never write a numbered badge of your own: this one looks the same in every part of a
-  long video.
+  long video. A step keeps ONE exact name: the words on its badge are the words of the agenda,
+  the recap and the chapter title, letter for letter.
 - SOUND EFFECTS mark what happens on screen, sparingly. The edit's `"sounds": [{"name":
   "whoosh", "at": {"item": "m4"}}, {"name": "pop", "at": {"word": "three"}, "volume": 0.3}]`
   lays the kit's own effects over the soundtrack (`kit mix` does it; `at` is any moment, and
@@ -901,14 +906,16 @@ they bind every shot, overlay and transition:
   quick, warm, direct - never an announcer and never a documentary hush.
 - HUMOUR IS WELCOME where the content earns it: a flash montage as a punchline, a reaction
   sticker, a dry beat with the music out. Keep it inside this video's own generated material.
-- THE PRESENTER MOVES THROUGH THE VIDEO'S WORLD when the talk has places in it (a day, a
-  habit, work, a home, a trip): film each passage where it belongs. A setting is a picture
-  made from the portrait with the edit chain of rule 11 (the same person in the same clothes,
-  a new place and framing), and the takes of that passage are made from that picture. Change
-  the setting on a new step or thought, never inside a sentence, and come back to a setting
-  rather than inventing a new one for every line. A video about one object or one screen may
-  stay in one place. In a chapter of a longer video, the plan's note names the settings: use
-  those words.
+- THE PRESENTER'S WORLD IS SEEN, not only talked about. The usual shape: the presenter talks
+  from one main setting, and when a passage names something she does (waking early, going for
+  a run, clearing a desk), a short cutaway shows HER doing it, then the video is back with her
+  talking. A cutaway comes from a picture of the same person in the same clothes in that
+  situation (the portrait and the edit chain of rule 11), as a silent clip or a take made from
+  it. The talking setting itself may also change when the content gives it a reason (a new day,
+  a new place in the story) - on a new step or thought, never inside a sentence - but nothing
+  says it must: the request and the script decide, and a video about one object or one screen
+  may stay in one place entirely. In a chapter of a longer video, the plan's note names the
+  settings and cutaways: use those words.
 - The video ends on the payoff or a last line to camera; no end card, and no call to action
   unless the request itself asks for one.
 
@@ -927,17 +934,24 @@ they bind every shot, overlay and transition:
     take_review = (
         "- Review every generated take before using it. The take tool saves one picture beside each take\n"
         "  and names it in its answer (`start_check`): frames from inside the first spoken second, and one\n"
-        "  from the middle of the take. LOOK at that picture: the lips must be parted or moving in the\n"
-        "  first frames (lips shut in all of them means the first word is heard from a closed mouth, and\n"
-        "  every cut to that take looks out of sync), and it must be the portrait's person in every\n"
-        "  frame. Probe the audio level too - a take whose audio peaks near zero is broken. Reshoot a bad\n"
-        "  take at most once; prefer a reshoot over keeping a bad take."
+        "  from the middle of the take. Open each take's own picture AS IT IS, one at a time - never\n"
+        "  resized, cropped or pasted onto a combined sheet, where lips are too small to judge. The lips\n"
+        "  must be parted or moving in the first frames (lips shut in all of them means the first word\n"
+        "  is heard from a closed mouth, and every cut to that take looks out of sync), and it must be\n"
+        "  the portrait's person in every frame. Probe the audio level too - a take whose audio peaks\n"
+        "  near zero is broken. Reshoot a bad take at most once; prefer a reshoot over keeping a bad take."
         if wide else
         "- Review every generated take before using it: extract frames at the start and middle, check the\n"
         "  person's identity holds and the mouth MOVES WITH THE FIRST WORDS (frames inside the first second\n"
         "  must show the mouth working; lips that start late make every cut look out of sync), and probe\n"
         "  the audio level - a take whose audio peaks near zero is broken. Reshoot a bad take at most once; prefer a reshoot over\n"
         "  keeping a bad take.")
+    # The note hygiene named a kit subcommand once in a real run; only the YouTube brief carries
+    # the extra sentence so the ad brief stays byte for byte.
+    notes_rule = (
+        " A kit subcommand in backticks is a command too:\n"
+        "write the act (\"timed the voice\", \"mixed the soundtrack\"), never the command."
+        if wide else "")
     # A whole YouTube video is also posted with a thumbnail (a chapter of one is not).
     posted_count = "three" if wide and not chapter else "two"
     thumbnail_rule = (
@@ -1127,7 +1141,7 @@ each step, write one short sentence on what you are doing or what you just found
 about the video (the script, the presenter, the voice, the shots, the music, the captions, the
 edit). Leave file names, tool and model names, commands and costs out of these sentences, and
 never speak of this brief, a guide or your own instructions: the client reads about their video,
-not about how you work.
+not about how you work.{notes_rule}
 
 ## Budget, limits, reporting
 

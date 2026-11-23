@@ -110,14 +110,16 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
    title of two to five words and the id of the line it starts on. The first starts on the
    video's first line, and none is shorter than ten seconds. A chapter's `note` is your direction
    to its director, four to seven sentences: what this chapter must SHOW (the pictures, screens
-   and examples), WHERE the presenter is in it (one to three settings that fit what is said
-   there, each named in a few exact words - "at a standing desk by a window", "on a morning
-   street with a coffee" - and in the same words wherever two chapters share one, so the video
-   moves through the places it talks about; a video about one object or one screen may stay in
-   one place), which of the register's devices fit it (a numbered list, a statement card, a
-   punch-in on which line, a joke), and its tone. For a numbered method, say which numbers the
-   chapter carries, each one's exact short name and how many there are in all: its director
-   shows them with the `NumberedStep` scene, so the numbers look the same in every chapter. For chapter
+   and examples), WHERE the presenter is seen in it (her main talking setting, named in a few
+   exact words - "at a standing desk by a window" - in the same words wherever two chapters
+   share it, plus the CUTAWAYS: for each thing she does that the chapter names, a few exact
+   words of her doing it - "going for a run on a morning street" - so the viewer sees what the
+   talk is about; the request and the script decide how many there are, and a video about one
+   object or one screen may have none), which of the register's devices fit it (a numbered
+   list, a statement card, a punch-in on which line, a joke), and its tone. For a numbered
+   method, say which numbers the chapter carries, each one's exact short name and how many
+   there are in all: its director shows them with the `NumberedStep` scene and uses those names
+   letter for letter, so the numbers and names look the same in every chapter. For chapter
    1, say what the hook shows.
 9. THE POST TEXT, as `/data/projects/job_fixture/artifacts/post.json`:
   `{"title": "...", "description": "...", "hashtags": ["...", "..."]}`, written in the video's

@@ -161,7 +161,9 @@ they bind every shot, overlay and transition:
   real meme, logo or third-party picture.
 - TEXT ON SCREEN is a device, not a subtitle: a `KineticText` statement beat for the claim that
   deserves its own card, a chunky lower-third (the look's Tag) for the presenter's intro and
-  for key terms. Big, few words, gone fast.
+  for key terms. Big, few words, gone fast. NEVER ACROSS THE SPEAKER'S FACE: a statement over
+  a take sits in the zone on the side the speaker is not on, low or high in the frame, or the
+  take gives way to a full-frame beat for it.
 - A NUMBERED METHOD SHOWS ITS NUMBERS. When the script counts steps (or habits, rules,
   mistakes), each one arrives big with its number and name on the word that names it, then
   rests as a small badge in a corner while it is explained: an overlay
@@ -172,7 +174,8 @@ they bind every shot, overlay and transition:
   `corner` "top-left" or "top-right" for the badge; `hold` seconds before it settles. As a
   main item (`{"scene": "NumberedStep", "props": {...}, "for": 1.6}`) it is a full-frame title
   beat. Never write a numbered badge of your own: this one looks the same in every part of a
-  long video.
+  long video. A step keeps ONE exact name: the words on its badge are the words of the agenda,
+  the recap and the chapter title, letter for letter.
 - SOUND EFFECTS mark what happens on screen, sparingly. The edit's `"sounds": [{"name":
   "whoosh", "at": {"item": "m4"}}, {"name": "pop", "at": {"word": "three"}, "volume": 0.3}]`
   lays the kit's own effects over the soundtrack (`kit mix` does it; `at` is any moment, and
@@ -188,14 +191,16 @@ they bind every shot, overlay and transition:
   quick, warm, direct - never an announcer and never a documentary hush.
 - HUMOUR IS WELCOME where the content earns it: a flash montage as a punchline, a reaction
   sticker, a dry beat with the music out. Keep it inside this video's own generated material.
-- THE PRESENTER MOVES THROUGH THE VIDEO'S WORLD when the talk has places in it (a day, a
-  habit, work, a home, a trip): film each passage where it belongs. A setting is a picture
-  made from the portrait with the edit chain of rule 11 (the same person in the same clothes,
-  a new place and framing), and the takes of that passage are made from that picture. Change
-  the setting on a new step or thought, never inside a sentence, and come back to a setting
-  rather than inventing a new one for every line. A video about one object or one screen may
-  stay in one place. In a chapter of a longer video, the plan's note names the settings: use
-  those words.
+- THE PRESENTER'S WORLD IS SEEN, not only talked about. The usual shape: the presenter talks
+  from one main setting, and when a passage names something she does (waking early, going for
+  a run, clearing a desk), a short cutaway shows HER doing it, then the video is back with her
+  talking. A cutaway comes from a picture of the same person in the same clothes in that
+  situation (the portrait and the edit chain of rule 11), as a silent clip or a take made from
+  it. The talking setting itself may also change when the content gives it a reason (a new day,
+  a new place in the story) - on a new step or thought, never inside a sentence - but nothing
+  says it must: the request and the script decide, and a video about one object or one screen
+  may stay in one place entirely. In a chapter of a longer video, the plan's note names the
+  settings and cutaways: use those words.
 - The video ends on the payoff or a last line to camera; no end card, and no call to action
   unless the request itself asks for one.
 
@@ -220,11 +225,12 @@ the edit and the plan file and record the reason in the decision log and RUN_REP
 
 - Review every generated take before using it. The take tool saves one picture beside each take
   and names it in its answer (`start_check`): frames from inside the first spoken second, and one
-  from the middle of the take. LOOK at that picture: the lips must be parted or moving in the
-  first frames (lips shut in all of them means the first word is heard from a closed mouth, and
-  every cut to that take looks out of sync), and it must be the portrait's person in every
-  frame. Probe the audio level too - a take whose audio peaks near zero is broken. Reshoot a bad
-  take at most once; prefer a reshoot over keeping a bad take.
+  from the middle of the take. Open each take's own picture AS IT IS, one at a time - never
+  resized, cropped or pasted onto a combined sheet, where lips are too small to judge. The lips
+  must be parted or moving in the first frames (lips shut in all of them means the first word
+  is heard from a closed mouth, and every cut to that take looks out of sync), and it must be
+  the portrait's person in every frame. Probe the audio level too - a take whose audio peaks
+  near zero is broken. Reshoot a bad take at most once; prefer a reshoot over keeping a bad take.
 - Hold every other shot that shows the presenter, or part of them, against the portrait: the
   hair, the skin tone (hands included) and the clothes are the portrait's, or the shot is
   somebody else's and does not ship.
@@ -268,7 +274,8 @@ each step, write one short sentence on what you are doing or what you just found
 about the video (the script, the presenter, the voice, the shots, the music, the captions, the
 edit). Leave file names, tool and model names, commands and costs out of these sentences, and
 never speak of this brief, a guide or your own instructions: the client reads about their video,
-not about how you work.
+not about how you work. A kit subcommand in backticks is a command too:
+write the act ("timed the voice", "mixed the soundtrack"), never the command.
 
 ## Budget, limits, reporting
 

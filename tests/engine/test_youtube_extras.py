@@ -181,7 +181,7 @@ def test_the_plan_checks_facts_draws_the_thumbnail_and_names_the_viewers_chapter
     assert "run no `kit` command except `kit lengths` (step 4) and `kit thumbnail` (step 6)" in plan
     assert '"sections": [{"title": "...", "line": "A1"}]' in plan
     assert "none is shorter than ten seconds" in plan
-    assert "WHERE the presenter is in it" in plan
+    assert "WHERE the presenter is seen in it" in plan
     assert "shows them with the `NumberedStep` scene" in plan
     assert "In the plan file of step 8 put" in plan and "8. THE PLAN FILE" in plan
 
@@ -191,7 +191,7 @@ def test_a_whole_youtube_video_gets_numbers_sounds_settings_a_thumbnail_and_the_
                               profile="youtube", captions=False))
     assert 'A NUMBERED METHOD SHOWS ITS NUMBERS' in brief and '{"scene": "NumberedStep", "props": {"number": 2' in brief
     assert 'SOUND EFFECTS mark what happens on screen' in brief and '"sounds": [{"name": "whoosh"' in brief
-    assert "THE PRESENTER MOVES THROUGH THE VIDEO'S WORLD" in brief
+    assert "THE PRESENTER'S WORLD IS SEEN" in brief
     assert "make the three things the client posts with it" in brief and "`kit thumbnail --image" in brief
     assert "names it in its answer (`start_check`)" in brief
     assert "check what it states before the script is written" in brief
