@@ -69,7 +69,8 @@ export const NumberedStep: React.FC<NumberedStepProps> = (p) => {
   const corner = p.corner ?? 'top-left';
   const big = {
     x: side === 'right' ? width * 0.94 : side === 'center' ? width * 0.5 : width * 0.06,
-    y: overlay ? height * 0.6 : height * 0.5,
+    // Over footage the arrival sits in the lower third, under a speaker's face in a close-up.
+    y: overlay ? height * 0.71 : height * 0.5,
     fx: side === 'right' ? 1 : side === 'center' ? 0.5 : 0,
     fy: 0.5,
   };
