@@ -50,7 +50,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from claude_agent_sdk import ResultMessage, SystemMessage  # noqa: E402
 
 from engine.agent.activity import ActivityFeed  # noqa: E402
-from engine.agent.session import AGENT_TOOLS, AgentSession, anthropic_api_key, cli_switches  # noqa: E402
+from engine.agent.session import AGENT_TOOLS, AgentSession, anthropic_credential, cli_switches  # noqa: E402
 from engine.sandbox.box import AgentBox, sandbox_problem  # noqa: E402
 from lib import job_ledger  # noqa: E402
 
@@ -152,7 +152,7 @@ async def run() -> int:
     journal: list[dict] = []
     try:
         async with AgentBox(agent_dir=work, project_dir=project, model="claude-haiku-5-5", claude_cap_usd=0.45,
-                            cli_switches=cli_switches(), api_key=anthropic_api_key(REPO_ROOT)) as box:
+                            cli_switches=cli_switches(), api_key=anthropic_credential(REPO_ROOT)[1]) as box:
             session = AgentSession(
                 repo_root=REPO_ROOT,
                 journal_path=work / "journal.jsonl",
