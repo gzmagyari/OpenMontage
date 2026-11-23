@@ -91,6 +91,8 @@ CASES = {
     "youtube_plan": lambda: _plan(),
     "youtube_plan_no_music": lambda: _plan(music=False),
     "youtube_plan_realism": lambda: _plan(realism="high", references=[]),
+    # A photo the client uploaded as the presenter: the portrait is made from it, nobody is cast.
+    "youtube_plan_uploaded_presenter": lambda: _plan(references=[PORTRAIT, PICTURE]),
 }
 
 

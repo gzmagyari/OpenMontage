@@ -58,6 +58,11 @@ def job_resolution(default: str | None = None) -> str | None:
     return _TIERS[value] if value else default
 
 
+def job_profile() -> str | None:
+    """The job's recipe ("ugc-ad", "tiktok" or "youtube"), or None when it is not known."""
+    return _job_value("profile", lambda v: v in ("ugc-ad", "tiktok", "youtube"))
+
+
 def job_realism() -> str | None:
     """The job's realism level ("basic", "high" or "extreme"), or None when the pass is off."""
     return _job_value("realism", lambda v: v in _REALISM_LEVELS)

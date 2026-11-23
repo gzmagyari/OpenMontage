@@ -275,11 +275,12 @@ joined afterwards. Where this section differs from the rules below, THIS SECTION
 - NO MUSIC in a chapter (this replaces rule 9): one bed is laid under the joined video. Generate none
   and name no music file. Still mark the moments the music should stop, in the edit as
   `"music": {{"dips": [{{"from": <s>, "to": <s>}}]}}` (seconds of THIS chapter), and run `kit mix`:
-  it builds the voice track alone.
+  it builds the voice track alone, with the edit's sound effects on it.
 - LENGTH: this chapter is as long as its lines, about {float(chapter.get("seconds") or 0):g} seconds. Do not pad it.
 - THE SEAMS: {seam} The first and the last shot of the chapter are plain cuts: no fade in, no fade
   out, no end card, and no text or sticker still on screen in the last half second.
-- NO POST TEXT and no summary of the whole video: only this chapter's video (and its cover frame).
+- NO POST TEXT, no thumbnail and no summary of the whole video: only this chapter's video (and its
+  cover frame).
 - The plan's note for this chapter: {note or "(none)"}
 """
 
@@ -299,20 +300,44 @@ def build_plan_brief(
 ) -> str:
     """The brief of a segmented video's PLAN stage (engine/agent/series.py): one director decides
     everything that must be the same across the whole video - script, presenter, voice, look,
-    music - and produces no footage. The chapters are then made in parallel from this plan."""
+    music, and what the video is posted with (thumbnail, chapter list, post text) - and produces
+    no footage. The chapters are then made in parallel from this plan."""
     project = str(project_dir)
     card = presenter_card(project_dir.name or project)
     words = int(round(duration_seconds * 2.8))
     spoken_rule = _spoken_lines("   ", "   ")
     portrait_note = _REALISM_PORTRAIT_NOTE if realism_on(realism) else ""
+    # A photo the client uploaded as the presenter IS the presenter: the portrait is made from
+    # it, never cast from the card ("upload the presenter" is a promise of the YouTube app).
+    photo = next((str(ref["path"]) for ref in references if ref.get("role") == "presenter" and ref.get("path")), None)
+    if photo:
+        presenter_step = (
+            f"3. THE PRESENTER is the person in the client's own photo, `{photo}`: never cast or invent\n"
+            "   anyone else. Make the video's portrait FROM that photo: tool `openai_image`, `model:\n"
+            f"   \"{IMAGE_MODEL}\"`, `quality: \"{IMAGE_QUALITY}\"`, size `1536x1024`, `generation_mode: \"edit\"`\n"
+            "   and `image_path` set to the photo, the prompt opening with \"The same person as in the\n"
+            "   reference photo\" (the same face, hair, skin tone and build), then a real phone photo of them\n"
+            "   talking to the camera in a place that fits this video. Save it as\n"
+            f"   `{project}/assets/images/portrait.png` and look at it once beside the photo: it must plainly\n"
+            f"   be the same person, or make it once more.{portrait_note}"
+        )
+        presenter_facts = "as the photo shows them"
+    else:
+        presenter_step = (
+            f"3. THE PRESENTER, once: {card} (unless the request or the subject plainly needs someone else).\n"
+            f"   Generate the portrait with tool `openai_image`, `model: \"{IMAGE_MODEL}\"`, `quality:\n"
+            f"   \"{IMAGE_QUALITY}\"`, size `1536x1024`, a real phone photo of that person talking to the camera,\n"
+            f"   saved as `{project}/assets/images/portrait.png`. Look at it once.{portrait_note}"
+        )
+        presenter_facts = "as above"
     music_step = (
-        "6. THE MUSIC, described once for the whole video. Call NO music tool: the engine makes the\n"
-        "   track while the chapters are being made. In the plan file of step 7 put\n"
+        "7. THE MUSIC, described once for the whole video. Call NO music tool: the engine makes the\n"
+        "   track while the chapters are being made. In the plan file of step 8 put\n"
         "   `\"music\": {\"prompt\": \"...\"}`: genre, mood, instruments and tempo, a driving bed with real\n"
         "   energy that leaves room for the voice, instrumental. Keep the music out of the client's\n"
         "   Summary: it is made after this run."
         if music else
-        "6. No music (the client turned it off): describe none and generate none."
+        "7. No music (the client turned it off): describe none and generate none."
     )
     music_field = '"music": {"prompt": "..."}, ' if music else ""
     return f"""# Unattended planning run
@@ -324,7 +349,8 @@ You are the SHOWRUNNER of a long YouTube video that is made in chapters. Your jo
 PLAN: everything that must be the same across the whole video. Other directors will then produce the
 chapters at the same time, each from your plan, and the chapters are joined into one video.
 You make NO takes, NO clips and NO edit: never call `fal_avatar` or `h3_max_video`, and run no
-`kit` command except `kit lengths` (step 4). When the plan below is written, stop.
+`kit` command except `kit lengths` (step 4) and `kit thumbnail` (step 6). When the plan below is
+written, stop.
 
 ## The request
 
@@ -340,6 +366,12 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
 1. RESEARCH. If the request names a product, company, app or website, fetch its pages (WebFetch;
    WebSearch first if the address is unclear) and keep every claim true to what the site says. Save
    2-4 of its real images or screenshots under `{project}/refs/`.
+   FACTS. When the video teaches, advises or explains (a method, health, money, history, how a
+   thing works), check what it will state before a word is written: WebSearch every figure, study,
+   date and cause-and-effect claim you are not certain of, and keep only what a reliable source
+   backs, said the way the source says it. Never invent a study, a statistic, a quote, an expert
+   or a person's story: common-sense advice needs no source, a number always does. List the
+   sources you leaned on in the operator part of the report (step 10).
 2. THE WHOLE SCRIPT, split into {chapters} chapters. About {words} words in all (speech runs about
    2.8 words a second once its pauses are tightened). Chapter 1 opens the video: the hook, then the
    promise, said as the presenter would say it (for a list video, what the list will cover; its
@@ -348,13 +380,14 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
    sign-off. Write lines of one or two sentences, each at most about 25 words (one take holds one
    line). Give every line an id that is unique in the whole video: a letter for its place in the
    chapter and the chapter's number (`A1`, `B1`, ... for chapter 1; `A2`, `B2`, ... for chapter 2).
+   When the video is a numbered method (steps, habits, rules, mistakes), each one opens with a
+   line that says its number and its name the way a person would ("Step two: write it down
+   tonight."), so the number can land on screen on that word, and no step is split across two
+   chapters.
 {spoken_rule}
-3. THE PRESENTER, once: {card} (unless the request or the subject plainly needs someone else).
-   Generate the portrait with tool `openai_image`, `model: "{IMAGE_MODEL}"`, `quality:
-   "{IMAGE_QUALITY}"`, size `1536x1024`, a real phone photo of that person talking to the camera,
-   saved as `{project}/assets/images/portrait.png`. Look at it once.{portrait_note}
+{presenter_step}
 4. THE VOICE, once, for THAT presenter. Write a short voice description of the presenter (their age,
-   gender and background as above - a listener who heard the voice and then saw the person should
+   gender and background {presenter_facts} - a listener who heard the voice and then saw the person should
    feel they match; the natural accent of the video's language; a creator talking to camera, quick,
    warm and direct, never an announcer). Read the skill in `.agents/skills/voice-design/`, then
    speak EVERY line of the whole video with ONE call of tool `voiceover_tts`: `voice_description`,
@@ -371,26 +404,52 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
    two rounds at most.
 5. THE LOOK, once: restyle `{project}/composition/src/look/tokens.ts` for this video (the marker
    colour for the topic or brand; never the type scale).
+6. THE THUMBNAIL, once (on a results page a video is chosen by it). First its picture, made from
+   the portrait: tool `openai_image`, the same model, quality and size, `generation_mode: "edit"`
+   and `image_path` set to the portrait, the prompt opening with "The same person as in the
+   reference photo": the presenter from the chest up on the LEFT third of the frame, looking into
+   the camera with one strong, readable expression that fits the video's promise, and a calm,
+   darker, uncluttered background (or the video's subject, large and simple) across the right two
+   thirds, where the words will stand. No text in the picture. Save it as
+   `{project}/assets/images/thumbnail_picture.png`: ask for it as soon as the portrait exists (it
+   is made while the lines are spoken) and look at it once. Then, after the look of step 5 is
+   set, draw the words on it:
+   `kit thumbnail --project {project} --image assets/images/thumbnail_picture.png --words "..." --accent "..."`
+   Two to five words in all, in capitals: the title's promise in the fewest words, never the whole
+   title (`--words` is drawn white, `--accent` under it in the look's colour; add `--side left`
+   when the presenter ended up on the right). It writes `{project}/exports/thumbnail.jpg`: look at
+   it once - the face clear, every word readable at the size of a stamp.
 {music_step}
-7. THE PLAN FILE `{project}/artifacts/series.json`, exactly this shape:
-   `{{"title": "...", {music_field}"chapters": [{{"id": 1, "title": "...", "note": "...", "lines": [{{"id": "A1",
-   "text": "..."}}]}}]}}`
-   with every chapter in order and every line's text EXACTLY as it was spoken. A chapter's `note`
-   is your direction to its director, three to six sentences: what this chapter must SHOW (the
-   pictures, screens, examples and settings), which of the register's devices fit it (a numbered
-   list, a statement card, a punch-in on which line, a joke), and its tone. For chapter 1, say what
-   the hook shows.
-8. THE POST TEXT, as {_post_text_rules(project, language, DEFAULT_STYLE, "youtube")}
-9. `{project}/RUN_REPORT.md`, opening with a section headed `## Summary`: four to eight short lines
+8. THE PLAN FILE `{project}/artifacts/series.json`, exactly this shape:
+   `{{"title": "...", {music_field}"sections": [{{"title": "...", "line": "A1"}}], "chapters": [{{"id": 1,
+   "title": "...", "note": "...", "lines": [{{"id": "A1", "text": "..."}}]}}]}}`
+   with every chapter in order and every line's text EXACTLY as it was spoken. `sections` are the
+   video's chapters as a VIEWER sees them in the player, not the production chapters: one for
+   each part a viewer would jump to (the opening, each step or point, the close), each with a
+   title of two to five words and the id of the line it starts on. The first starts on the
+   video's first line, and none is shorter than ten seconds. A chapter's `note` is your direction
+   to its director, four to seven sentences: what this chapter must SHOW (the pictures, screens
+   and examples), WHERE the presenter is in it (one to three settings that fit what is said
+   there, each named in a few exact words - "at a standing desk by a window", "on a morning
+   street with a coffee" - and in the same words wherever two chapters share one, so the video
+   moves through the places it talks about; a video about one object or one screen may stay in
+   one place), which of the register's devices fit it (a numbered list, a statement card, a
+   punch-in on which line, a joke), and its tone. For a numbered method, say which numbers the
+   chapter carries, each one's exact short name and how many there are in all: its director
+   shows them with the `NumberedStep` scene, so the numbers look the same in every chapter. For chapter
+   1, say what the hook shows.
+9. THE POST TEXT, as {_post_text_rules(project, language, DEFAULT_STYLE, "youtube")}
+10. `{project}/RUN_REPORT.md`, opening with a section headed `## Summary`: four to eight short lines
    for the client about the video as planned (what it covers, who presents it, how it sounds), in
    plain words with no file, tool, model or provider name and no cost. After it, for the operator:
-   every paid call with its cost, the measured length of each chapter, and anything you could not do.
+   every paid call with its cost, the measured length of each chapter, the sources of step 1, and
+   anything you could not do.
 
 ## Budget and limits
 
-- Hard cap: ${budget_usd:.2f} of paid generation for this planning run (one portrait and the
-  voice). Keep the standard cost log (`{project}/artifacts/cost_log.json`, a JSON list of
-  {{"item", "usd"}} entries).
+- Hard cap: ${budget_usd:.2f} of paid generation for this planning run (the portrait, the
+  thumbnail's picture and the voice). Keep the standard cost log
+  (`{project}/artifacts/cost_log.json`, a JSON list of {{"item", "usd"}} entries).
 - Do not modify repository code, do not run git, and write only inside {project} and /tmp. Run
   tools with `python`: its interpreter already has every dependency.
 - Progress notes: before each step, one short plain sentence about the video for the client who is
@@ -815,19 +874,85 @@ they bind every shot, overlay and transition:
   real meme, logo or third-party picture.
 - TEXT ON SCREEN is a device, not a subtitle: a `KineticText` statement beat for the claim that
   deserves its own card, a chunky lower-third (the look's Tag) for the presenter's intro and
-  for step names. Big, few words, gone fast.
+  for key terms. Big, few words, gone fast.
+- A NUMBERED METHOD SHOWS ITS NUMBERS. When the script counts steps (or habits, rules,
+  mistakes), each one arrives big with its number and name on the word that names it, then
+  rests as a small badge in a corner while it is explained: an overlay
+  `{"scene": "NumberedStep", "props": {"number": 2, "title": "Write it down", "total": 5},
+  "from": {"word": "two", "line": "<id>"}, "until": {"line": "<the last line of that step>",
+  "edge": "end"}}`. Props: `title` two to five words; `kicker` the small word above it (STEP by
+  default; HABIT, RULE, MISTAKE); `side` "left" or "right", the side the speaker is NOT on;
+  `corner` "top-left" or "top-right" for the badge; `hold` seconds before it settles. As a
+  main item (`{"scene": "NumberedStep", "props": {...}, "for": 1.6}`) it is a full-frame title
+  beat. Never write a numbered badge of your own: this one looks the same in every part of a
+  long video.
+- SOUND EFFECTS mark what happens on screen, sparingly. The edit's `"sounds": [{"name":
+  "whoosh", "at": {"item": "m4"}}, {"name": "pop", "at": {"word": "three"}, "volume": 0.3}]`
+  lays the kit's own effects over the soundtrack (`kit mix` does it; `at` is any moment, and
+  `{"item": "<id>"}` is the cut into a main item): `whoosh` on a hard transition or the first
+  shot of a montage, `pop` for a sticker or a list point arriving, `ding` when a step's
+  number lands, `riser` in the second before a reveal, `boom` under the one big statement,
+  `tick`, `click`, `typing` and `shutter` when the picture shows it, `scratch` or `rewind` for
+  a deliberate stop or a jump back, `register` for money, `sting`, `womp` and `crickets` for a
+  joke. One every five to ten seconds in a lively passage is plenty, never two at once, and
+  none where nothing happens on screen at that instant.
 - MUSIC DRIVES: a bed with real energy, ducked under the voice, STOPPED for punch-ins and the
   odd deadpan beat, back with the next cut. The voice reads like a creator talking to camera -
   quick, warm, direct - never an announcer and never a documentary hush.
 - HUMOUR IS WELCOME where the content earns it: a flash montage as a punchline, a reaction
   sticker, a dry beat with the music out. Keep it inside this video's own generated material.
-- The presenter may appear in different settings matching the talk (made from the portrait with
-  the edit chain, rule 11) - a situation change is a strong visual event.
+- THE PRESENTER MOVES THROUGH THE VIDEO'S WORLD when the talk has places in it (a day, a
+  habit, work, a home, a trip): film each passage where it belongs. A setting is a picture
+  made from the portrait with the edit chain of rule 11 (the same person in the same clothes,
+  a new place and framing), and the takes of that passage are made from that picture. Change
+  the setting on a new step or thought, never inside a sentence, and come back to a setting
+  rather than inventing a new one for every line. A video about one object or one screen may
+  stay in one place. In a chapter of a longer video, the plan's note names the settings: use
+  those words.
 - The video ends on the payoff or a last line to camera; no end card, and no call to action
   unless the request itself asks for one.
 
 """.replace("<<SPOKEN>>", _spoken_lines("- ", "  "))
     card = presenter_card(project_dir.name or project)
+    facts_rule = (
+        "\n   When the video teaches, advises or explains (a method, health, money, history, how a thing"
+        "\n   works), check what it states before the script is written: WebSearch every figure, study,"
+        "\n   date and cause-and-effect claim you are not certain of, and keep only what a reliable source"
+        "\n   backs, said the way the source says it. Never invent a study, a statistic, a quote, an expert"
+        "\n   or a person's story: common-sense advice needs no source, a number always does. Name the"
+        "\n   sources in the operator part of RUN_REPORT.md."
+        if wide and not chapter else "")
+    # The take review. The ad recipe keeps its own wording; a YouTube director is handed a picture
+    # of each take's start by the take tool (tools/avatar/fal_avatar.py, `start_check`).
+    take_review = (
+        "- Review every generated take before using it. The take tool saves one picture beside each take\n"
+        "  and names it in its answer (`start_check`): frames from inside the first spoken second, and one\n"
+        "  from the middle of the take. LOOK at that picture: the lips must be parted or moving in the\n"
+        "  first frames (lips shut in all of them means the first word is heard from a closed mouth, and\n"
+        "  every cut to that take looks out of sync), and it must be the portrait's person in every\n"
+        "  frame. Probe the audio level too - a take whose audio peaks near zero is broken. Reshoot a bad\n"
+        "  take at most once; prefer a reshoot over keeping a bad take."
+        if wide else
+        "- Review every generated take before using it: extract frames at the start and middle, check the\n"
+        "  person's identity holds and the mouth MOVES WITH THE FIRST WORDS (frames inside the first second\n"
+        "  must show the mouth working; lips that start late make every cut look out of sync), and probe\n"
+        "  the audio level - a take whose audio peaks near zero is broken. Reshoot a bad take at most once; prefer a reshoot over\n"
+        "  keeping a bad take.")
+    # A whole YouTube video is also posted with a thumbnail (a chapter of one is not).
+    posted_count = "three" if wide and not chapter else "two"
+    thumbnail_rule = (
+        "\n- The thumbnail (on a results page a video is chosen by it). First its picture, made from the"
+        "\n  portrait with the edit chain of rule 11: the presenter from the chest up on the LEFT third of"
+        "\n  the frame, looking into the camera with one strong, readable expression that fits the video's"
+        "\n  promise, and a calm, darker, uncluttered background (or the video's subject, large and simple)"
+        "\n  across the right two thirds, where the words will stand; no text in the picture. Ask for it"
+        "\n  with the video's other pictures. A video with no presenter uses its strongest picture. Then"
+        "\n  `kit thumbnail --image <that picture> --words \"...\" --accent \"...\"`: two to five words in all,"
+        "\n  in capitals, the title's promise in the fewest words (`--words` is drawn white, `--accent` under"
+        "\n  it in the look's colour; add `--side left` when the presenter is on the right). It writes"
+        f"\n  `{project}/exports/thumbnail.jpg`: look at it once - the face clear, every word readable at the"
+        "\n  size of a stamp."
+        if wide and not chapter else "")
     if wide:
         caption_rule = (
             "8. Captions are SUBTITLES here, never word pops: the kit renders them in the look's "
@@ -880,7 +1005,7 @@ Target: {target_spec}, about {duration_seconds:g} seconds, language: {language}.
    nothing. Save 2-4 of its real images or screenshots (download with python; the proxy is
    already configured) under {project}/refs/ and use them wherever the video shows the product
    or its results: a real screenshot beats a generated look-alike. If the site cannot be
-   reached, note it in a progress note and stay with claims so generic they cannot be wrong.
+   reached, note it in a progress note and stay with claims so generic they cannot be wrong.{facts_rule}
 3. {presenter_lead} The presenter for THIS run, unless the request or the product plainly
    needs someone else: {card}. Keep that exact person consistent in every shot, and never fall
    back to the stock look-alike presenter (young woman, shoulder-length brown hair, hoop
@@ -976,11 +1101,7 @@ the edit and the plan file and record the reason in the decision log and RUN_REP
 
 ## Quality bar
 
-- Review every generated take before using it: extract frames at the start and middle, check the
-  person's identity holds and the mouth MOVES WITH THE FIRST WORDS (frames inside the first second
-  must show the mouth working; lips that start late make every cut look out of sync), and probe
-  the audio level - a take whose audio peaks near zero is broken. Reshoot a bad take at most once; prefer a reshoot over
-  keeping a bad take.
+{take_review}
 - Hold every other shot that shows the presenter, or part of them, against the portrait: the
   hair, the skin tone (hands included) and the clothes are the portrait's, or the shot is
   somebody else's and does not ship.
@@ -991,13 +1112,13 @@ the edit and the plan file and record the reason in the decision log and RUN_REP
 
 ## What is posted with the video
 
-Once the final video is rendered and checked, make the two things the client posts with it:
+Once the final video is rendered and checked, make the {posted_count} things the client posts with it:
 
 - The cover picture. `kit cover --at <second>` saves that frame of the finished video as
   `{project}/exports/cover.jpg`. Take the second from your frame sheet: the presenter's face
   clear and the words on screen readable, the frame that would make someone tap this video in a
   grid. Look at the picture once.
-- The post text, as {_post_text_rules(project, language, style, profile)}
+- The post text, as {_post_text_rules(project, language, style, profile)}{thumbnail_rule}
 
 ## Progress notes
 

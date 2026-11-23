@@ -186,7 +186,21 @@ A finished job also carries what the video is posted with:
   `"mention"` video's post text has no call to action either). The title is at most 100
   characters, the description at most 500, and there are at most 8 hashtags, each without its
   `#`. `null` when the director wrote none even after the one follow-up it is given (the job
-  then has a warning saying so).
+  then has a warning saying so). A `"youtube"` video keeps a description of up to 1000
+  characters and up to 12 tags.
+
+A whole `"youtube"` video (not an ad, and not the general recipe) carries three more things a
+video site asks for. Each is `null` or absent when it could not be made, which never costs a
+finished video:
+
+- `result["thumbnail"]`: a file entry (`thumbnail.jpg`, 1280x720): one picture made for it and
+  two to five big words, drawn by the kit so they are never misspelt.
+- `result["subtitles"]`: a file entry (`subtitles.srt`): the spoken words with their times,
+  from the video's own word timings. It is also the video's transcript.
+- `result["post"]["chapters"]` (chaptered videos): the chapter list for the player,
+  `[{"seconds": 0, "time": "0:00", "title": "..."}]`, timed from the lines the plan's sections
+  start on. It follows the site's own rules (the first at 0:00, at least three, each at least
+  ten seconds) and is left out when they cannot be met.
 
 **4. Revise** - feedback resumes the SAME agent session in the same project (assets are reused,
 only what the feedback touches is regenerated):

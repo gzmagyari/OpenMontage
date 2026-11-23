@@ -482,8 +482,9 @@ def test_the_plan_describes_the_music_and_the_engine_makes_it(tmp_path):
 
     on, off = brief(True), brief(False)
     assert "Call NO music tool: the engine makes the track while the chapters are being made" in on
-    assert '"music": {"prompt": "..."}, "chapters"' in on and "fal_lyria_music" not in on
-    assert "Keep the music out of the client's Summary" in on and "(one portrait and the voice)" in on
+    assert '"music": {"prompt": "..."}, "sections"' in on and "fal_lyria_music" not in on
+    assert "Keep the music out of the client's Summary" in on
+    assert "(the portrait, the thumbnail's picture and the voice)" in on
     assert "No music (the client turned it off)" in off and '"music": {' not in off
 
     (tmp_path / "artifacts").mkdir()

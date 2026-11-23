@@ -47,6 +47,9 @@ _POST_TITLE_MAX = 100
 _POST_DESCRIPTION_MAX = 500
 _POST_HASHTAGS_MAX = 8
 _POST_HASHTAG_MAX = 40
+# The YouTube recipe asks for a longer description and more tags (engine/agent/brief.py).
+_POST_YOUTUBE_DESCRIPTION_MAX = 1000
+_POST_YOUTUBE_HASHTAGS_MAX = 12
 # How far the agent's own cost log may drift from the tools' recorded spend before a warning.
 _COST_LOG_TOLERANCE_USD = 0.05
 # The names the model's own cost line is billed under: Claude served directly, or a custom upstream.
@@ -153,11 +156,13 @@ def _plain(value: Any, limit: int) -> str:
     return (cut[:cut.rfind(" ")] if " " in cut[limit // 2:] else text[:limit]).rstrip(" ,;:")
 
 
-def clean_post(data: Any) -> dict[str, Any] | None:
+def clean_post(data: Any, profile: str = "ugc-ad") -> dict[str, Any] | None:
     """The post text as a client gets it: a title, a description and hashtags without the `#`.
-    None when there is nothing to post with."""
+    None when there is nothing to post with. A YouTube video keeps the longer description and
+    the dozen tags its recipe asks for."""
     if not isinstance(data, dict):
         return None
+    wide = profile == "youtube"
     raw_tags = data.get("hashtags")
     if isinstance(raw_tags, str):
         raw_tags = re.split(r"[\s,]+", raw_tags)
@@ -167,16 +172,43 @@ def clean_post(data: Any) -> dict[str, Any] | None:
         if word and word.lower() not in {known.lower() for known in hashtags}:
             hashtags.append(word)
     post = {"title": _plain(data.get("title"), _POST_TITLE_MAX),
-            "description": _plain(data.get("description"), _POST_DESCRIPTION_MAX),
-            "hashtags": hashtags[:_POST_HASHTAGS_MAX]}
+            "description": _plain(data.get("description"), _POST_YOUTUBE_DESCRIPTION_MAX if wide else _POST_DESCRIPTION_MAX),
+            "hashtags": hashtags[:_POST_YOUTUBE_HASHTAGS_MAX if wide else _POST_HASHTAGS_MAX]}
     return post if post["title"] or post["description"] else None
 
 
-def read_post(project_dir: Path) -> dict[str, Any] | None:
+def read_post(project_dir: Path, profile: str = "ugc-ad") -> dict[str, Any] | None:
     try:
-        return clean_post(json.loads((project_dir / "artifacts" / "post.json").read_text(encoding="utf-8")))
+        return clean_post(json.loads((project_dir / "artifacts" / "post.json").read_text(encoding="utf-8")), profile)
     except (OSError, ValueError):
         return None
+
+
+async def _youtube_extras(ctx: JobContext, project_dir: Path, files: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """What a YouTube video is posted with beside its cover and text: the thumbnail the director
+    drew (`kit thumbnail`) and a subtitles file made from the video's own word timings. Neither
+    can cost a finished video: a missing one is only a warning."""
+    out: dict[str, Any] = {"thumbnail": None, "subtitles": None}
+    try:
+        thumbnail = project_dir / "exports" / "thumbnail.jpg"
+        if thumbnail.is_file() and thumbnail.stat().st_size > 1000:
+            await asyncio.to_thread(shutil.copy2, thumbnail, ctx.files_dir / "thumbnail.jpg")
+            out["thumbnail"] = files["thumbnail"] = _file_entry(ctx.files_dir / "thumbnail.jpg")
+        else:
+            ctx.warn("no thumbnail: the director drew none")
+    except OSError as exc:
+        ctx.warn(f"the thumbnail could not be collected: {exc}")
+    timings = project_dir / "work" / "kit" / "voice.json"
+    if timings.is_file():  # a video with no voice has no subtitles
+        try:
+            from lib.videokit import subs
+
+            voice = json.loads(timings.read_text(encoding="utf-8"))
+            if await asyncio.to_thread(subs.write_srt, ctx.files_dir / "subtitles.srt", subs.spoken_words(voice)):
+                out["subtitles"] = files["subtitles"] = _file_entry(ctx.files_dir / "subtitles.srt")
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            ctx.warn(f"the subtitles file could not be made: {exc}")
+    return out
 
 
 async def _ensure_cover(ctx: JobContext, project_dir: Path, video: Path) -> Path | None:
@@ -735,7 +767,7 @@ async def _run_agent_job(ctx: JobContext, *, prompt: str, project_dir: Path,
         # Assets it already paid for are still there: the job's deadline and ledger carry on.
         ctx.warn("the agent stopped before exporting a video; its session was resumed once")
         outcome = await run_session(_UNFINISHED_PROMPT, outcome.session_id)
-    if expect_video and need_post and outcome.succeeded and exported() and read_post(project_dir) is None:
+    if expect_video and need_post and outcome.succeeded and exported() and read_post(project_dir, profile) is None:
         # The video is there; only the text it is posted with is missing or unreadable. The same
         # session writes it in one short follow-up. Whatever becomes of that, the video stands.
         try:
@@ -749,7 +781,7 @@ async def _run_agent_job(ctx: JobContext, *, prompt: str, project_dir: Path,
                 session_id=follow.session_id or outcome.session_id)
         except Exception as exc:
             log.warning("the post-text follow-up of job %s did not finish: %s", ctx.job.id, exc)
-        if read_post(project_dir) is None:
+        if read_post(project_dir, profile) is None:
             ctx.warn("the video has no post text: the director did not write a usable artifacts/post.json")
 
     if outcome.total_cost_usd:
@@ -850,15 +882,18 @@ async def _run_agent_job(ctx: JobContext, *, prompt: str, project_dir: Path,
         # With the second of the video the frame is from: a network that takes a cover by its
         # timestamp (not as a picture) can then show the same frame.
         cover_entry = {**files["cover"], "at_seconds": _cover_second(project_dir, videos[-1])}
-    post = read_post(project_dir)
+    post = read_post(project_dir, profile)
     for extra in (project_dir / "RUN_REPORT.md", agent_dir / "journal.jsonl", agent_dir / "transcript.jsonl"):
         if extra.is_file():
             await asyncio.to_thread(shutil.copy2, extra, ctx.files_dir / extra.name)
             files[extra.stem] = _file_entry(ctx.files_dir / extra.name)
+    # A whole YouTube video (not one chapter of one) also returns its thumbnail and subtitles.
+    extras = await _youtube_extras(ctx, project_dir, files) if profile == "youtube" and need_post else {}
 
     return {
         "video": main_video,
         "cover": cover_entry,
+        **extras,
         "post": post,
         "files": files,
         "session_id": outcome.session_id,

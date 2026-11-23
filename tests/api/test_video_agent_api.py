@@ -56,6 +56,7 @@ class FakeSDK:
         self.cover_of = None      # the export it recorded (None: the one this call wrote)
         self.answer_post = True   # the follow-up that asks for a missing post text writes it
         self.notes: dict[str, str] = {}  # tool -> what it left for the operator
+        self.extra_files: dict[str, bytes] = {}  # project-relative files the run also leaves
 
     def install(self, monkeypatch):
         fake = self
@@ -109,6 +110,10 @@ class FakeSDK:
                                 {"item": "tts", "usd": 0.02}]), encoding="utf-8")
                 write_posting(agent_session.Path(project), post=fake.write_post, cover=fake.write_cover,
                               cover_at=fake.cover_at, cover_of=fake.cover_of or name)
+                for rel, content in fake.extra_files.items():
+                    target = agent_session.Path(project) / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(content)
                 yield AssistantMessage(content=[TextBlock(text="Exported the final video.")],
                                        model=options.model)
             yield ResultMessage(subtype=fake.subtype, duration_ms=1234, duration_api_ms=1000,
@@ -957,3 +962,43 @@ async def test_the_chat_stream_carries_every_step_in_plain_words(agent_client, f
     # The raw calls are still there for the operator, and the client's two kinds beside them.
     kinds = {event["kind"] for event in data["transcript"]["events"]}
     assert {"assistant", "tool", "tool_result", "activity"} <= kinds
+
+
+# -- what a YouTube video is posted with beside its cover and its text ----------------------------
+async def test_a_whole_youtube_video_also_returns_its_thumbnail_and_its_subtitles(agent_client, fake_sdk):
+    voice = {"lines": [{"id": "A", "parts": [{"id": "A", "start": 0.0, "dur": 1.2, "words": [
+        {"text": "Hello", "start": 0.0, "end": 0.4}, {"text": "there.", "start": 0.5, "end": 0.9}]}]}]}
+    fake_sdk.extra_files = {"exports/thumbnail.jpg": b"\xff\xd8\xff" + b"0" * 2000,
+                            "work/kit/voice.json": json.dumps(voice).encode("utf-8")}
+    wide = {"prompt": "How to brew coffee", "options": {"profile": "youtube", "duration_seconds": 60}}
+    response = await agent_client.post("/v1/videos", json=wide)
+    data = await _wait_terminal(agent_client, response.json()["id"])
+    assert data["status"] == "completed", data.get("error")
+    assert data["result"]["thumbnail"]["name"] == "thumbnail.jpg"
+    assert data["result"]["thumbnail"]["content_type"] == "image/jpeg"
+    assert data["result"]["subtitles"]["name"] == "subtitles.srt"
+    assert {"thumbnail", "subtitles", "cover"} <= set(data["result"]["files"])
+    srt = await agent_client.get(f"/v1/jobs/{data['id']}/files/subtitles.srt")
+    assert srt.status_code == 200 and "00:00:00,000 -->" in srt.text and "Hello there." in srt.text
+    assert data["warnings"] == []
+    brief = fake_sdk.calls[0]["prompt"]
+    assert "make the three things the client posts with it" in brief and "`kit thumbnail --image" in brief
+
+    # A YouTube video whose director drew no thumbnail still completes, and says so.
+    fake_sdk.extra_files = {}
+    bare = await agent_client.post("/v1/videos", json=wide)
+    bare_data = await _wait_terminal(agent_client, bare.json()["id"])
+    assert bare_data["status"] == "completed", bare_data.get("error")
+    assert bare_data["result"]["thumbnail"] is None and bare_data["result"]["subtitles"] is None
+    assert any("no thumbnail" in warning for warning in bare_data["warnings"])
+
+
+async def test_an_ad_carries_no_thumbnail_and_no_subtitles_even_when_such_files_exist(agent_client, fake_sdk):
+    fake_sdk.extra_files = {"exports/thumbnail.jpg": b"\xff\xd8\xff" + b"0" * 2000,
+                            "work/kit/voice.json": b'{"lines": []}'}
+    response = await agent_client.post("/v1/videos", json={"prompt": "A cold brew ad"})
+    data = await _wait_terminal(agent_client, response.json()["id"])
+    assert data["status"] == "completed", data.get("error")
+    assert "thumbnail" not in data["result"] and "subtitles" not in data["result"]
+    assert "thumbnail" not in data["result"]["files"] and "subtitles" not in data["result"]["files"]
+    assert data["warnings"] == []

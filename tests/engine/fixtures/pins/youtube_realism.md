@@ -24,6 +24,12 @@ Target: wide 16:9, 1920x1080, about 60 seconds, language: en.
    already configured) under /data/projects/job_fixture/refs/ and use them wherever the video shows the product
    or its results: a real screenshot beats a generated look-alike. If the site cannot be
    reached, note it in a progress note and stay with claims so generic they cannot be wrong.
+   When the video teaches, advises or explains (a method, health, money, history, how a thing
+   works), check what it states before the script is written: WebSearch every figure, study,
+   date and cause-and-effect claim you are not certain of, and keep only what a reliable source
+   backs, said the way the source says it. Never invent a study, a statistic, a quote, an expert
+   or a person's story: common-sense advice needs no source, a number always does. Name the
+   sources in the operator part of RUN_REPORT.md.
 3. The video has an on-camera presenter delivering the key lines when that serves the request; a
    voice-over-only video is fine when the request or the content calls for it. The presenter for THIS run, unless the request or the product plainly
    needs someone else: a South Asian woman in her early 50s with box braids, wearing a denim jacket over a white tee, filmed in a bright kitchen. Keep that exact person consistent in every shot, and never fall
@@ -160,14 +166,41 @@ they bind every shot, overlay and transition:
   real meme, logo or third-party picture.
 - TEXT ON SCREEN is a device, not a subtitle: a `KineticText` statement beat for the claim that
   deserves its own card, a chunky lower-third (the look's Tag) for the presenter's intro and
-  for step names. Big, few words, gone fast.
+  for key terms. Big, few words, gone fast.
+- A NUMBERED METHOD SHOWS ITS NUMBERS. When the script counts steps (or habits, rules,
+  mistakes), each one arrives big with its number and name on the word that names it, then
+  rests as a small badge in a corner while it is explained: an overlay
+  `{"scene": "NumberedStep", "props": {"number": 2, "title": "Write it down", "total": 5},
+  "from": {"word": "two", "line": "<id>"}, "until": {"line": "<the last line of that step>",
+  "edge": "end"}}`. Props: `title` two to five words; `kicker` the small word above it (STEP by
+  default; HABIT, RULE, MISTAKE); `side` "left" or "right", the side the speaker is NOT on;
+  `corner` "top-left" or "top-right" for the badge; `hold` seconds before it settles. As a
+  main item (`{"scene": "NumberedStep", "props": {...}, "for": 1.6}`) it is a full-frame title
+  beat. Never write a numbered badge of your own: this one looks the same in every part of a
+  long video.
+- SOUND EFFECTS mark what happens on screen, sparingly. The edit's `"sounds": [{"name":
+  "whoosh", "at": {"item": "m4"}}, {"name": "pop", "at": {"word": "three"}, "volume": 0.3}]`
+  lays the kit's own effects over the soundtrack (`kit mix` does it; `at` is any moment, and
+  `{"item": "<id>"}` is the cut into a main item): `whoosh` on a hard transition or the first
+  shot of a montage, `pop` for a sticker or a list point arriving, `ding` when a step's
+  number lands, `riser` in the second before a reveal, `boom` under the one big statement,
+  `tick`, `click`, `typing` and `shutter` when the picture shows it, `scratch` or `rewind` for
+  a deliberate stop or a jump back, `register` for money, `sting`, `womp` and `crickets` for a
+  joke. One every five to ten seconds in a lively passage is plenty, never two at once, and
+  none where nothing happens on screen at that instant.
 - MUSIC DRIVES: a bed with real energy, ducked under the voice, STOPPED for punch-ins and the
   odd deadpan beat, back with the next cut. The voice reads like a creator talking to camera -
   quick, warm, direct - never an announcer and never a documentary hush.
 - HUMOUR IS WELCOME where the content earns it: a flash montage as a punchline, a reaction
   sticker, a dry beat with the music out. Keep it inside this video's own generated material.
-- The presenter may appear in different settings matching the talk (made from the portrait with
-  the edit chain, rule 11) - a situation change is a strong visual event.
+- THE PRESENTER MOVES THROUGH THE VIDEO'S WORLD when the talk has places in it (a day, a
+  habit, work, a home, a trip): film each passage where it belongs. A setting is a picture
+  made from the portrait with the edit chain of rule 11 (the same person in the same clothes,
+  a new place and framing), and the takes of that passage are made from that picture. Change
+  the setting on a new step or thought, never inside a sentence, and come back to a setting
+  rather than inventing a new one for every line. A video about one object or one screen may
+  stay in one place. In a chapter of a longer video, the plan's note names the settings: use
+  those words.
 - The video ends on the payoff or a last line to camera; no end card, and no call to action
   unless the request itself asks for one.
 
@@ -190,11 +223,13 @@ the edit and the plan file and record the reason in the decision log and RUN_REP
 
 ## Quality bar
 
-- Review every generated take before using it: extract frames at the start and middle, check the
-  person's identity holds and the mouth MOVES WITH THE FIRST WORDS (frames inside the first second
-  must show the mouth working; lips that start late make every cut look out of sync), and probe
-  the audio level - a take whose audio peaks near zero is broken. Reshoot a bad take at most once; prefer a reshoot over
-  keeping a bad take.
+- Review every generated take before using it. The take tool saves one picture beside each take
+  and names it in its answer (`start_check`): frames from inside the first spoken second, and one
+  from the middle of the take. LOOK at that picture: the lips must be parted or moving in the
+  first frames (lips shut in all of them means the first word is heard from a closed mouth, and
+  every cut to that take looks out of sync), and it must be the portrait's person in every
+  frame. Probe the audio level too - a take whose audio peaks near zero is broken. Reshoot a bad
+  take at most once; prefer a reshoot over keeping a bad take.
 - Hold every other shot that shows the presenter, or part of them, against the portrait: the
   hair, the skin tone (hands included) and the clothes are the portrait's, or the shot is
   somebody else's and does not ship.
@@ -205,7 +240,7 @@ the edit and the plan file and record the reason in the decision log and RUN_REP
 
 ## What is posted with the video
 
-Once the final video is rendered and checked, make the two things the client posts with it:
+Once the final video is rendered and checked, make the three things the client posts with it:
 
 - The cover picture. `kit cover --at <second>` saves that frame of the finished video as
   `/data/projects/job_fixture/exports/cover.jpg`. Take the second from your frame sheet: the presenter's face
@@ -219,6 +254,17 @@ Once the final video is rendered and checked, make the two things the client pos
   covers and why it is worth watching, then any names, places or terms a viewer would search.
   `hashtags`: eight to twelve tags, each without the `#` and without spaces: the video's subject,
   the broader topic, and the specific things it shows. Nothing the video does not back up.
+- The thumbnail (on a results page a video is chosen by it). First its picture, made from the
+  portrait with the edit chain of rule 11: the presenter from the chest up on the LEFT third of
+  the frame, looking into the camera with one strong, readable expression that fits the video's
+  promise, and a calm, darker, uncluttered background (or the video's subject, large and simple)
+  across the right two thirds, where the words will stand; no text in the picture. Ask for it
+  with the video's other pictures. A video with no presenter uses its strongest picture. Then
+  `kit thumbnail --image <that picture> --words "..." --accent "..."`: two to five words in all,
+  in capitals, the title's promise in the fewest words (`--words` is drawn white, `--accent` under
+  it in the look's colour; add `--side left` when the presenter is on the right). It writes
+  `/data/projects/job_fixture/exports/thumbnail.jpg`: look at it once - the face clear, every word readable at the
+  size of a stamp.
 
 ## Progress notes
 

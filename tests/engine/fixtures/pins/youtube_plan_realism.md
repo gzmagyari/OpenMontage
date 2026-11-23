@@ -7,7 +7,8 @@ You are the SHOWRUNNER of a long YouTube video that is made in chapters. Your jo
 PLAN: everything that must be the same across the whole video. Other directors will then produce the
 chapters at the same time, each from your plan, and the chapters are joined into one video.
 You make NO takes, NO clips and NO edit: never call `fal_avatar` or `h3_max_video`, and run no
-`kit` command except `kit lengths` (step 4). When the plan below is written, stop.
+`kit` command except `kit lengths` (step 4) and `kit thumbnail` (step 6). When the plan below is
+written, stop.
 
 ## The request
 
@@ -23,6 +24,12 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
 1. RESEARCH. If the request names a product, company, app or website, fetch its pages (WebFetch;
    WebSearch first if the address is unclear) and keep every claim true to what the site says. Save
    2-4 of its real images or screenshots under `/data/projects/job_fixture/refs/`.
+   FACTS. When the video teaches, advises or explains (a method, health, money, history, how a
+   thing works), check what it will state before a word is written: WebSearch every figure, study,
+   date and cause-and-effect claim you are not certain of, and keep only what a reliable source
+   backs, said the way the source says it. Never invent a study, a statistic, a quote, an expert
+   or a person's story: common-sense advice needs no source, a number always does. List the
+   sources you leaned on in the operator part of the report (step 10).
 2. THE WHOLE SCRIPT, split into 3 chapters. About 504 words in all (speech runs about
    2.8 words a second once its pauses are tightened). Chapter 1 opens the video: the hook, then the
    promise, said as the presenter would say it (for a list video, what the list will cover; its
@@ -31,6 +38,10 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
    sign-off. Write lines of one or two sentences, each at most about 25 words (one take holds one
    line). Give every line an id that is unique in the whole video: a letter for its place in the
    chapter and the chapter's number (`A1`, `B1`, ... for chapter 1; `A2`, `B2`, ... for chapter 2).
+   When the video is a numbered method (steps, habits, rules, mistakes), each one opens with a
+   line that says its number and its name the way a person would ("Step two: write it down
+   tonight."), so the number can land on screen on that word, and no step is split across two
+   chapters.
    EVERY LINE IS SPOKEN, NOT WRITTEN: complete sentences, the way a person talks to a camera.
    Never a title, a heading or an agenda read out: the voice reads a colon as a full stop, so
    "Today: what fast learners do differently, and three habits to copy." comes out as fragments
@@ -64,20 +75,45 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
    two rounds at most.
 5. THE LOOK, once: restyle `/data/projects/job_fixture/composition/src/look/tokens.ts` for this video (the marker
    colour for the topic or brand; never the type scale).
-6. THE MUSIC, described once for the whole video. Call NO music tool: the engine makes the
-   track while the chapters are being made. In the plan file of step 7 put
+6. THE THUMBNAIL, once (on a results page a video is chosen by it). First its picture, made from
+   the portrait: tool `openai_image`, the same model, quality and size, `generation_mode: "edit"`
+   and `image_path` set to the portrait, the prompt opening with "The same person as in the
+   reference photo": the presenter from the chest up on the LEFT third of the frame, looking into
+   the camera with one strong, readable expression that fits the video's promise, and a calm,
+   darker, uncluttered background (or the video's subject, large and simple) across the right two
+   thirds, where the words will stand. No text in the picture. Save it as
+   `/data/projects/job_fixture/assets/images/thumbnail_picture.png`: ask for it as soon as the portrait exists (it
+   is made while the lines are spoken) and look at it once. Then, after the look of step 5 is
+   set, draw the words on it:
+   `kit thumbnail --project /data/projects/job_fixture --image assets/images/thumbnail_picture.png --words "..." --accent "..."`
+   Two to five words in all, in capitals: the title's promise in the fewest words, never the whole
+   title (`--words` is drawn white, `--accent` under it in the look's colour; add `--side left`
+   when the presenter ended up on the right). It writes `/data/projects/job_fixture/exports/thumbnail.jpg`: look at
+   it once - the face clear, every word readable at the size of a stamp.
+7. THE MUSIC, described once for the whole video. Call NO music tool: the engine makes the
+   track while the chapters are being made. In the plan file of step 8 put
    `"music": {"prompt": "..."}`: genre, mood, instruments and tempo, a driving bed with real
    energy that leaves room for the voice, instrumental. Keep the music out of the client's
    Summary: it is made after this run.
-7. THE PLAN FILE `/data/projects/job_fixture/artifacts/series.json`, exactly this shape:
-   `{"title": "...", "music": {"prompt": "..."}, "chapters": [{"id": 1, "title": "...", "note": "...", "lines": [{"id": "A1",
-   "text": "..."}]}]}`
-   with every chapter in order and every line's text EXACTLY as it was spoken. A chapter's `note`
-   is your direction to its director, three to six sentences: what this chapter must SHOW (the
-   pictures, screens, examples and settings), which of the register's devices fit it (a numbered
-   list, a statement card, a punch-in on which line, a joke), and its tone. For chapter 1, say what
-   the hook shows.
-8. THE POST TEXT, as `/data/projects/job_fixture/artifacts/post.json`:
+8. THE PLAN FILE `/data/projects/job_fixture/artifacts/series.json`, exactly this shape:
+   `{"title": "...", "music": {"prompt": "..."}, "sections": [{"title": "...", "line": "A1"}], "chapters": [{"id": 1,
+   "title": "...", "note": "...", "lines": [{"id": "A1", "text": "..."}]}]}`
+   with every chapter in order and every line's text EXACTLY as it was spoken. `sections` are the
+   video's chapters as a VIEWER sees them in the player, not the production chapters: one for
+   each part a viewer would jump to (the opening, each step or point, the close), each with a
+   title of two to five words and the id of the line it starts on. The first starts on the
+   video's first line, and none is shorter than ten seconds. A chapter's `note` is your direction
+   to its director, four to seven sentences: what this chapter must SHOW (the pictures, screens
+   and examples), WHERE the presenter is in it (one to three settings that fit what is said
+   there, each named in a few exact words - "at a standing desk by a window", "on a morning
+   street with a coffee" - and in the same words wherever two chapters share one, so the video
+   moves through the places it talks about; a video about one object or one screen may stay in
+   one place), which of the register's devices fit it (a numbered list, a statement card, a
+   punch-in on which line, a joke), and its tone. For a numbered method, say which numbers the
+   chapter carries, each one's exact short name and how many there are in all: its director
+   shows them with the `NumberedStep` scene, so the numbers look the same in every chapter. For chapter
+   1, say what the hook shows.
+9. THE POST TEXT, as `/data/projects/job_fixture/artifacts/post.json`:
   `{"title": "...", "description": "...", "hashtags": ["...", "..."]}`, written in the video's
   language (en). `title`: at most 100 characters, what the video gives the viewer, said
   the way they would search for it, with no hashtag and no clickbait it does not deliver.
@@ -85,16 +121,17 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
   covers and why it is worth watching, then any names, places or terms a viewer would search.
   `hashtags`: eight to twelve tags, each without the `#` and without spaces: the video's subject,
   the broader topic, and the specific things it shows. Nothing the video does not back up.
-9. `/data/projects/job_fixture/RUN_REPORT.md`, opening with a section headed `## Summary`: four to eight short lines
+10. `/data/projects/job_fixture/RUN_REPORT.md`, opening with a section headed `## Summary`: four to eight short lines
    for the client about the video as planned (what it covers, who presents it, how it sounds), in
    plain words with no file, tool, model or provider name and no cost. After it, for the operator:
-   every paid call with its cost, the measured length of each chapter, and anything you could not do.
+   every paid call with its cost, the measured length of each chapter, the sources of step 1, and
+   anything you could not do.
 
 ## Budget and limits
 
-- Hard cap: $1.50 of paid generation for this planning run (one portrait and the
-  voice). Keep the standard cost log (`/data/projects/job_fixture/artifacts/cost_log.json`, a JSON list of
-  {"item", "usd"} entries).
+- Hard cap: $1.50 of paid generation for this planning run (the portrait, the
+  thumbnail's picture and the voice). Keep the standard cost log
+  (`/data/projects/job_fixture/artifacts/cost_log.json`, a JSON list of {"item", "usd"} entries).
 - Do not modify repository code, do not run git, and write only inside /data/projects/job_fixture and /tmp. Run
   tools with `python`: its interpreter already has every dependency.
 - Progress notes: before each step, one short plain sentence about the video for the client who is

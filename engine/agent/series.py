@@ -42,6 +42,13 @@ CHAPTER_POLL_SECONDS = 3.0
 _CHARACTERS_PER_SECOND = 15.0
 _PRESENTER_REF = "01_presenter_portrait.png"
 _STATE = Path("artifacts") / "series_state.json"
+# What the client uploaded, as a chapter needs it: file name, role and the client's own note.
+_REFERENCES = Path("artifacts") / "references.json"
+_UPLOADED_PRESENTER = ("the client's own photo of the presenter. The portrait above was made from it: film from "
+                       "the portrait, and hold the likeness against this photo")
+# A video site's rules for the chapters it shows in its player.
+MIN_VIDEO_CHAPTERS = 3
+MIN_VIDEO_CHAPTER_SECONDS = 10.0
 
 # The music bed, made by this runner while the chapters are made.
 MUSIC_CALLS = 3  # calls of the music tool; each already resends a stuck request once
@@ -192,9 +199,17 @@ def check_voice(project_dir: Path) -> dict[str, Any]:
 
 
 # -- seeding a chapter's project --------------------------------------------------------
-def seed_chapter(parent: Path, child: Path, chapter: dict[str, Any]) -> None:
+def reference_manifest(references: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """The client's uploads as the chapters are told about them (the files themselves are copied
+    with the plan's research): each file's name, its role and the note the client gave it."""
+    return [{"name": Path(str(ref.get("path"))).name, "role": str(ref.get("role") or "reference"),
+             "label": str(ref.get("label") or "")} for ref in references if ref.get("path")]
+
+
+def seed_chapter(parent: Path, child: Path, chapter: dict[str, Any],
+                 references: list[dict[str, Any]] | None = None) -> None:
     """What a chapter's director finds before it starts: the presenter, the voice and its own
-    recordings, the look, and the plan's research files."""
+    recordings, the look, the plan's research files, and what the client's uploads are."""
     refs = child / "refs"
     refs.mkdir(parents=True, exist_ok=True)
     portrait = parent / "assets" / "images" / "portrait.png"
@@ -204,6 +219,7 @@ def seed_chapter(parent: Path, child: Path, chapter: dict[str, Any]) -> None:
         if extra.is_file() and not (refs / extra.name).exists():
             shutil.copy2(extra, refs / extra.name)
     (child / "artifacts").mkdir(parents=True, exist_ok=True)
+    (child / _REFERENCES).write_text(json.dumps(references or [], indent=1), encoding="utf-8")
     voice = parent / "artifacts" / "voice.json"
     if voice.is_file():
         shutil.copy2(voice, child / "artifacts" / "voice.json")
@@ -219,6 +235,11 @@ def seed_chapter(parent: Path, child: Path, chapter: dict[str, Any]) -> None:
 
 def seeded_references(refs_dir: Path) -> list[dict[str, Any]]:
     """A chapter's reference files as the brief lists them (they were copied in, not uploaded)."""
+    try:
+        listed = json.loads((refs_dir.parent / _REFERENCES).read_text(encoding="utf-8"))
+        uploads = {str(entry.get("name")): entry for entry in listed if isinstance(entry, dict)}
+    except (OSError, ValueError, TypeError, AttributeError):
+        uploads = {}
     out = []
     for path in sorted(refs_dir.glob("*")) if refs_dir.is_dir() else []:
         if not path.is_file():
@@ -226,6 +247,14 @@ def seeded_references(refs_dir: Path) -> list[dict[str, Any]]:
         if path.name == _PRESENTER_REF:
             out.append({"path": str(path), "role": "presenter",
                         "label": "the video's one presenter: every take and every picture of them comes from this portrait"})
+        elif path.name in uploads:
+            # An upload is what the client said it is (the product, the logo, a style, ...), in
+            # every chapter, with the client's own note.
+            role = str(uploads[path.name].get("role") or "reference")
+            label = " ".join(str(uploads[path.name].get("label") or "").split())
+            if role == "presenter":
+                role, label = "presenter (the client's photo)", "; ".join(part for part in (label, _UPLOADED_PRESENTER) if part)
+            out.append({"path": str(path), "role": role, "label": label or None})
         else:
             out.append({"path": str(path), "role": "reference", "label": "from the plan's research"})
     return out
@@ -320,6 +349,79 @@ def join_chapters(videos: list[Path], edits: list[Path], music: Path | None, wor
                    check=True, timeout=600)
     return {"seconds": round(total, 2), "chapter_seconds": [round(s, 2) for s in lengths],
             "music_stops": len(dips), "music": bool(len(tracks) > 1)}
+
+
+# -- what goes with the joined video: chapter times and subtitles ------------------------
+def read_sections(project_dir: Path) -> list[dict[str, str]]:
+    """The plan's chapters as a viewer sees them in the player (`"sections"` in the plan file):
+    a title and the id of the line each starts on. Empty when the plan names none."""
+    try:
+        data = json.loads((project_dir / "artifacts" / "series.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out = []
+    for section in (data.get("sections") if isinstance(data, dict) else None) or []:
+        if not isinstance(section, dict):
+            continue
+        title = " ".join(str(section.get("title") or "").split())[:100]
+        line = str(section.get("line") or "").strip()
+        if title and line:
+            out.append({"title": title, "line": line})
+    return out
+
+
+def spoken_timeline(projects: list[Path], lengths: list[float]) -> tuple[dict[str, float], list[dict[str, Any]]]:
+    """Where every line starts in the joined video, and every spoken word with its time there:
+    each chapter's own timing spine (work/kit/voice.json) moved to the chapter's place."""
+    from lib.videokit import subs
+
+    starts: dict[str, float] = {}
+    words: list[dict[str, Any]] = []
+    offset = 0.0
+    for project, seconds in zip(projects, lengths):
+        try:
+            voice = json.loads((project / "work" / "kit" / "voice.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            voice = {}
+        for line in (voice.get("lines") if isinstance(voice, dict) else None) or []:
+            parts = line.get("parts") or []
+            try:
+                starts[str(line["id"])] = round(float(parts[0]["start"]) + offset, 3)
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+        words += subs.spoken_words(voice if isinstance(voice, dict) else {}, offset)
+        offset += float(seconds)
+    return starts, words
+
+
+def _clock(seconds: float) -> str:
+    whole = max(0, int(seconds))
+    hours, rest = divmod(whole, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def video_chapters(sections: list[dict[str, str]], starts: dict[str, float], total: float) -> list[dict[str, Any]]:
+    """The chapter list for the player, by the site's own rules: the first at 0:00, at least three,
+    each at least ten seconds. A section whose line is not in the video, or that would leave a
+    chapter under ten seconds, is left out; when fewer than three remain there is no list."""
+    marks = sorted((float(starts[s["line"]]), s["title"]) for s in sections if s.get("line") in starts)
+    if not marks:
+        return []
+    if marks[0][0] < MIN_VIDEO_CHAPTER_SECONDS:
+        marks[0] = (0.0, marks[0][1])
+    else:
+        marks.insert(0, (0.0, "Intro"))
+    kept: list[tuple[float, str]] = []
+    for at, title in marks:
+        if kept and at - kept[-1][0] < MIN_VIDEO_CHAPTER_SECONDS:
+            continue
+        if total - at < MIN_VIDEO_CHAPTER_SECONDS:
+            continue
+        kept.append((at, title))
+    if len(kept) < MIN_VIDEO_CHAPTERS:
+        return []
+    return [{"seconds": int(at), "time": _clock(at), "title": title} for at, title in kept]
 
 
 def seam_sheet(video: Path, seams: list[float], output: Path) -> bool:
@@ -468,6 +570,7 @@ async def run_series(ctx: JobContext) -> dict[str, Any]:
         await asyncio.to_thread(voice_preflight, total)
         references = await R._resolve_references(ctx, refs_dir)
         await R._check_video_references(references)
+        state["references"] = reference_manifest(references)
         (project_dir / ".job.json").write_text(
             json.dumps({"profile": "youtube", "resolution": resolution, "realism": realism}),
             encoding="utf-8")
@@ -540,7 +643,8 @@ async def run_series(ctx: JobContext) -> dict[str, Any]:
         # loop); only the copying of files goes to a thread.
         job, _created = manager.create_draft(JobKind.VIDEO, chapter_request(request, chapter, budget_each),
                                              parent_job_id=ctx.job.id)
-        await asyncio.to_thread(seed_chapter, project_dir, ctx.settings.projects_dir / job.id, chapter)
+        await asyncio.to_thread(seed_chapter, project_dir, ctx.settings.projects_dir / job.id, chapter,
+                                state.get("references") or [])
         manager.start_draft(job.id)
         return job.id
 
@@ -648,13 +752,46 @@ async def run_series(ctx: JobContext) -> dict[str, Any]:
     if await asyncio.to_thread(seam_sheet, final, seams, ctx.files_dir / "seams.jpg"):
         files["seams"] = R._file_entry(ctx.files_dir / "seams.jpg")
 
+    # What a video site needs with the video: the thumbnail the plan drew, the chapter list for
+    # the player (the plan's sections, timed from the chapters' own word timings), and the
+    # subtitles file. None of them can cost a finished video: a missing one is only reported.
+    with_video: list[str] = []
+    thumbnail_entry = None
+    thumbnail = project_dir / "exports" / "thumbnail.jpg"
+    if thumbnail.is_file() and thumbnail.stat().st_size > 1000:
+        await asyncio.to_thread(shutil.copy2, thumbnail, ctx.files_dir / "thumbnail.jpg")
+        thumbnail_entry = files["thumbnail"] = R._file_entry(ctx.files_dir / "thumbnail.jpg")
+        with_video.append("Thumbnail: drawn with the plan.")
+    else:
+        with_video.append("Thumbnail: NONE (the plan did not draw one).")
+    post = R.read_post(project_dir, "youtube")
+    subtitles_entry = None
+    video_chapter_list: list[dict[str, Any]] = []
+    try:
+        from lib.videokit import subs
+
+        child_projects = [ctx.settings.projects_dir / job.id for job in child_jobs]
+        starts, words = await asyncio.to_thread(spoken_timeline, child_projects, joined["chapter_seconds"])
+        sections = read_sections(project_dir) or [{"title": c["title"], "line": c["lines"][0]["id"]} for c in chapters]
+        video_chapter_list = video_chapters(sections, starts, float(joined["seconds"]))
+        if await asyncio.to_thread(subs.write_srt, ctx.files_dir / "subtitles.srt", words):
+            subtitles_entry = files["subtitles"] = R._file_entry(ctx.files_dir / "subtitles.srt")
+    except Exception as exc:  # noqa: BLE001
+        log.exception("chapter times and subtitles could not be made")
+        ctx.warn(f"chapter times or subtitles could not be made: {exc}")
+    if post is not None and video_chapter_list:
+        post["chapters"] = video_chapter_list
+    with_video.append("Chapters for the player: " + (" | ".join(f"{c['time']} {c['title']}" for c in video_chapter_list)
+                                                    if video_chapter_list else "none (fewer than three of ten seconds or more)."))
+    with_video.append("Subtitles file: " + ("yes." if subtitles_entry else "NONE."))
+
     report = [(_read(project_dir / "RUN_REPORT.md") or "## Summary\n").rstrip(), "",
               "## Chapters (operator)", "",
               f"Joined video: {joined['seconds']} s from {len(chapters)} chapters "
               f"({', '.join(str(s) for s in joined['chapter_seconds'])} s); seams at "
               f"{', '.join(str(s) for s in seams) or 'none'} s; {joined['music_stops']} music stops; "
               f"music bed: {'yes' if joined['music'] else 'no'}.", "",
-              *_music_lines(music, bool(joined["music"]), music_record), ""]
+              *_music_lines(music, bool(joined["music"]), music_record), "", *with_video, ""]
     for chapter, job in zip(chapters, child_jobs):
         report += [f"### Chapter {chapter['index']}: {chapter['title']} (job {job.id}, "
                    f"${job.cost.spent_usd:.2f})", "",
@@ -667,7 +804,9 @@ async def run_series(ctx: JobContext) -> dict[str, Any]:
     return {
         "video": files["video"],
         "cover": cover_entry,
-        "post": R.read_post(project_dir),
+        "thumbnail": thumbnail_entry,
+        "subtitles": subtitles_entry,
+        "post": post,
         "files": files,
         "session_id": state.get("session_id"),
         "project_dir": str(project_dir),
@@ -676,7 +815,7 @@ async def run_series(ctx: JobContext) -> dict[str, Any]:
                   "turns": sum(int(a.get("turns") or 0) for a in agents),
                   "duration_ms": int(plan_agent.get("duration_ms") or 0)
                   + max([int(a.get("duration_ms") or 0) for a in agents[1:]] or [0])},
-        "series": {**joined, "seams": seams,
+        "series": {**joined, "seams": seams, "sections": video_chapter_list,
                    "chapters": [{"index": c["index"], "title": c["title"], "job_id": j.id,
                                  "cost_usd": round(j.cost.spent_usd, 4)} for c, j in zip(chapters, child_jobs)]},
     }

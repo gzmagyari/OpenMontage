@@ -627,6 +627,49 @@ class FalAvatar(BaseTool):
             model=job["endpoint"],
         )
 
+    # -- the first word, for the director to look at ---------------------------------------
+    _START_MOMENTS = (0.10, 0.35, 0.60)
+
+    @classmethod
+    def _start_check(cls, take: Path, seconds: Any) -> dict[str, Any] | None:
+        """One picture of a take's start for the director to LOOK at: three frames inside the
+        first spoken second and one from the middle. The avatar model sometimes keeps the lips
+        shut through a line's first word (2 of 43 takes of one video, 2026-11-21), and nothing
+        that can be measured without a face model tells such a take from a good one (tried on
+        those 45 takes). YouTube jobs only: nothing changes for the ad recipe."""
+        try:
+            from tools.job_options import job_profile
+
+            if job_profile() != "youtube":
+                return None
+            length = float(seconds or 0)
+            if length < 1.0:
+                return None
+            moments = [*(m for m in cls._START_MOMENTS if m < length - 0.1), round(length / 2, 2)]
+            strip = take.with_name(f"{take.stem}.start.jpg")
+            command = ["ffmpeg", "-y", "-v", "error"]
+            for moment in moments:
+                command += ["-ss", f"{moment:.2f}", "-i", str(take)]
+            # Two frames a row, each scaled to fit 768x768, so a face is large enough to read.
+            scaled = "".join(f"[{i}:v]scale=768:768:force_original_aspect_ratio=decrease:force_divisible_by=2[f{i}];"
+                             for i in range(len(moments)))
+            if len(moments) == 4:
+                layout = "[f0][f1]hstack=inputs=2[top];[f2][f3]hstack=inputs=2[bottom];[top][bottom]vstack=inputs=2[out]"
+            else:
+                layout = "".join(f"[f{i}]" for i in range(len(moments))) + f"hstack=inputs={len(moments)}[out]"
+            subprocess.run([*command, "-filter_complex", scaled + layout, "-map", "[out]", "-frames:v", "1",
+                            "-q:v", "3", str(strip)], check=True, timeout=90, capture_output=True)
+            if not strip.is_file() or strip.stat().st_size < 1000:
+                return None
+            return {"picture": str(strip), "frames_at_seconds": moments,
+                    "look_for": ("Look at this picture once before using the take. Its first frames are inside the "
+                                 "first spoken second (left to right, top row first), the last is the middle of the "
+                                 "take. The lips must be parted or moving in the first frames: lips shut in all of "
+                                 "them means the first word is heard from a closed mouth, so make the take once "
+                                 "more. It must be the portrait's person in every frame.")}
+        except Exception:  # a picture that could not be made never costs a delivered take
+            return None
+
     # -- composite / lip-sync fix runner -------------------------------------------------
     def _run_chain(self, inputs, api_key, resume: dict | None = None) -> ToolResult:
         from tools.provider_jobs import save_job
@@ -802,6 +845,9 @@ class FalAvatar(BaseTool):
             data["note"] = (f"the model returned a clip of {job.get('plate_clip_seconds')} s for audio of "
                             f"{job.get('plate_audio_seconds')} s; the take plays it {job['plate_fit']} times "
                             "faster so the lips keep the voice's pace")
+        start_check = self._start_check(output_path, probe.get("duration_seconds"))
+        if start_check:
+            data["start_check"] = start_check
         return ToolResult(
             success=True,
             data=data,
