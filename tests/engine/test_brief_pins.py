@@ -17,7 +17,8 @@ import pytest
 if __name__ == "__main__":  # run as a script: make the repository importable
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from engine.agent.brief import build_brief, build_plan_brief, build_post_prompt, build_revise_prompt
+from engine.agent.brief import (build_brief, build_chapter_revise_prompt, build_plan_brief, build_post_prompt,
+                                build_revise_prompt, build_series_revise_prompt)
 
 PINS = Path(__file__).parent / "fixtures" / "pins"
 # PurePosixPath so every text (and its stored copy) reads the same on every platform.
@@ -93,6 +94,17 @@ CASES = {
     "youtube_plan_realism": lambda: _plan(realism="high", references=[]),
     # A photo the client uploaded as the presenter: the portrait is made from it, nobody is cast.
     "youtube_plan_uploaded_presenter": lambda: _plan(references=[PORTRAIT, PICTURE]),
+    # A chaptered video changed by typing: the showrunner decides what it touches, and each touched
+    # chapter's director gets the showrunner's instruction.
+    "youtube_series_revision": lambda: build_series_revise_prompt(
+        feedback="Make the second step shorter.", project_dir=PROJECT, budget_usd=2.0,
+        chapters=[_chapter(1, 3), _chapter(2, 3), _chapter(3, 3)]),
+    "youtube_series_revision_no_music": lambda: build_series_revise_prompt(
+        feedback="Make the second step shorter.", project_dir=PROJECT, budget_usd=2.0,
+        chapters=[_chapter(1, 3), _chapter(2, 3)], music=False),
+    "youtube_chapter_revision": lambda: build_chapter_revise_prompt(
+        instruction='Line B2 now reads: "And the shorter one." Speak it again and cut the take to it.',
+        project_dir=PROJECT, budget_usd=1.5, chapter=_chapter(2, 3)),
 }
 
 

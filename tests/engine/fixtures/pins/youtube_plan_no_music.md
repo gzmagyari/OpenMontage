@@ -101,12 +101,12 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
    title of two to five words and the id of the line it starts on. The first starts on the
    video's first line, and none is shorter than ten seconds. A chapter's `note` is your direction
    to its director, four to seven sentences: what this chapter must SHOW (the pictures, screens
-   and examples), WHERE the presenter is seen in it (her main talking setting, named in a few
+   and examples), WHERE the presenter is seen in it (the main talking setting, named in a few
    exact words - "at a standing desk by a window" - in the same words wherever two chapters
-   share it, plus the CUTAWAYS: for each thing she does that the chapter names, a few exact
-   words of her doing it - "going for a run on a morning street" - so the viewer sees what the
-   talk is about; the request and the script decide how many there are, and a video about one
-   object or one screen may have none), which of the register's devices fit it (a numbered
+   share it, plus the CUTAWAYS: for each thing the presenter does that the chapter names, a few
+   exact words of them doing it - "going for a run on a morning street" - so the viewer sees
+   what the talk is about; the request and the script decide how many there are, and a video
+   about one object or one screen may have none), which of the register's devices fit it (a numbered
    list, a statement card, a punch-in on which line, a joke), and its tone. For a numbered
    method, say which numbers the chapter carries, each one's exact short name and how many
    there are in all: its director shows them with the `NumberedStep` scene and uses those names

@@ -192,9 +192,9 @@ they bind every shot, overlay and transition:
 - HUMOUR IS WELCOME where the content earns it: a flash montage as a punchline, a reaction
   sticker, a dry beat with the music out. Keep it inside this video's own generated material.
 - THE PRESENTER'S WORLD IS SEEN, not only talked about. The usual shape: the presenter talks
-  from one main setting, and when a passage names something she does (waking early, going for
-  a run, clearing a desk), a short cutaway shows HER doing it, then the video is back with her
-  talking. A cutaway comes from a picture of the same person in the same clothes in that
+  from one main setting, and when a passage names something they do (waking early, going for
+  a run, clearing a desk), a short cutaway shows THE PRESENTER doing it, then the video is back
+  with them talking. A cutaway comes from a picture of the same person in the same clothes in that
   situation (the portrait and the edit chain of rule 11), as a silent clip or a take made from
   it. The talking setting itself may also change when the content gives it a reason (a new day,
   a new place in the story) - on a new step or thought, never inside a sentence - but nothing

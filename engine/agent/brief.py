@@ -429,12 +429,12 @@ video: a hook that opens it, a visual event every few seconds, punch-ins, humour
    title of two to five words and the id of the line it starts on. The first starts on the
    video's first line, and none is shorter than ten seconds. A chapter's `note` is your direction
    to its director, four to seven sentences: what this chapter must SHOW (the pictures, screens
-   and examples), WHERE the presenter is seen in it (her main talking setting, named in a few
+   and examples), WHERE the presenter is seen in it (the main talking setting, named in a few
    exact words - "at a standing desk by a window" - in the same words wherever two chapters
-   share it, plus the CUTAWAYS: for each thing she does that the chapter names, a few exact
-   words of her doing it - "going for a run on a morning street" - so the viewer sees what the
-   talk is about; the request and the script decide how many there are, and a video about one
-   object or one screen may have none), which of the register's devices fit it (a numbered
+   share it, plus the CUTAWAYS: for each thing the presenter does that the chapter names, a few
+   exact words of them doing it - "going for a run on a morning street" - so the viewer sees
+   what the talk is about; the request and the script decide how many there are, and a video
+   about one object or one screen may have none), which of the register's devices fit it (a numbered
    list, a statement card, a punch-in on which line, a joke), and its tone. For a numbered
    method, say which numbers the chapter carries, each one's exact short name and how many
    there are in all: its director shows them with the `NumberedStep` scene and uses those names
@@ -907,9 +907,9 @@ they bind every shot, overlay and transition:
 - HUMOUR IS WELCOME where the content earns it: a flash montage as a punchline, a reaction
   sticker, a dry beat with the music out. Keep it inside this video's own generated material.
 - THE PRESENTER'S WORLD IS SEEN, not only talked about. The usual shape: the presenter talks
-  from one main setting, and when a passage names something she does (waking early, going for
-  a run, clearing a desk), a short cutaway shows HER doing it, then the video is back with her
-  talking. A cutaway comes from a picture of the same person in the same clothes in that
+  from one main setting, and when a passage names something they do (waking early, going for
+  a run, clearing a desk), a short cutaway shows THE PRESENTER doing it, then the video is back
+  with them talking. A cutaway comes from a picture of the same person in the same clothes in that
   situation (the portrait and the edit chain of rule 11), as a silent clip or a take made from
   it. The talking setting itself may also change when the content gives it a reason (a new day,
   a new place in the story) - on a new step or thought, never inside a sentence - but nothing
@@ -1178,6 +1178,120 @@ def build_post_prompt(*, project_dir: Path, language: str = "en", style: str = D
         "be read. You are unattended: write it now, change nothing else in the project, and stop. Write "
         f"{_post_text_rules(project, language, clean_style(style), clean_profile(profile))}\n"
     )
+
+
+def build_chapter_revise_prompt(*, instruction: str, project_dir: Path, budget_usd: float,
+                                chapter: dict[str, Any]) -> str:
+    """What ONE chapter's director is asked when a chaptered video is changed (engine/agent/series.py,
+    revise_series): the showrunner's instruction for this chapter. The session is the chapter's own,
+    so its brief (the chapter rules, the take review, the register) is still in its history."""
+    project = str(project_dir)
+    number, count = int(chapter.get("index", 1)), int(chapter.get("count", 1))
+    title = str(chapter.get("title") or f"Chapter {number}")
+    return f"""The client watched the finished video this chapter belongs to and wants a change. You are again
+running unattended: never pause for approval, decide and record. You produced chapter {number} of
+{count}, "{title}". What the showrunner asks of THIS chapter:
+
+{instruction.strip()}
+
+Everything your brief said about producing one chapter still holds: the lines are this chapter's
+alone, the presenter is the portrait, the look is set, a chapter has no music, and no post text,
+thumbnail or summary of the whole video is yours. The other chapters are NOT being changed, so the
+chapter still starts and ends on plain cuts, on the same first and last shot unless the change is
+about them.
+
+Apply the change with the smallest edit that honors it: reuse every asset that is still right and
+make again only what the change touches (a take with `fal_avatar`, model h3max-turbo; motion on a
+scene without a take with `h3_max_video`; a new picture with {IMAGE_MODEL} at {IMAGE_QUALITY}
+quality, from the portrait when it shows the presenter). A spoken line that changes is spoken again
+with `voiceover_tts`, called with just that line (its `id`, its new `text` and its `output_path`
+`{project}/assets/audio/<line id>.mp3`): it uses the video's own voice. If it answers that the voice
+no longer exists or cannot speak again, leave the spoken words as they are, apply the rest and say
+so in the report; never speak a line in another voice. A take made again is reviewed as before: open
+its start picture as it is. Then change `{project}/composition/edit.json`, run `kit voice` again if
+a spoken line changed, then `kit mix`, `kit check`, `kit sheet` and `kit render --name <a new name>`.
+
+Additional paid-generation budget for this change: ${budget_usd:.2f}; keep logging costs to
+{project}/artifacts/cost_log.json.
+
+Export the changed chapter as a NEW file under {project}/exports/ (never overwrite the previous
+export). Before you stop, add a "Revision" section to {project}/RUN_REPORT.md for the operator: what
+was asked, what you changed, every paid call with its cost.
+"""
+
+
+def build_series_revise_prompt(*, feedback: str, project_dir: Path, budget_usd: float,
+                               chapters: list[dict[str, Any]], music: bool = True) -> str:
+    """What the SHOWRUNNER of a chaptered video is asked when the client wants a change
+    (engine/agent/series.py, revise_series): which chapters it touches and what each one's director
+    must do, and what belongs to the whole video (the music, the post text, the thumbnail). The
+    session is the plan's own, continued: no footage is made in it."""
+    project = str(project_dir)
+    listing = []
+    for chapter in chapters:
+        lines = chapter.get("lines") or []
+        ids = f'{lines[0]["id"]} to {lines[-1]["id"]}' if len(lines) > 1 else (lines[0]["id"] if lines else "-")
+        listing.append(f'  {int(chapter["index"])}. "{chapter.get("title")}" (about {float(chapter.get("seconds") or 0):g} s, '
+                       f'lines {ids})')
+    music_step = (
+        "3. THE MUSIC. Only when the client asks for different music: put a new description of it in\n"
+        "   the answer file (`\"music\"`), written as in your plan: genre, mood, instruments and tempo,\n"
+        "   instrumental. The engine makes the new track and lays it under the whole video. Otherwise\n"
+        "   leave it null."
+        if music else
+        "3. THE MUSIC. This video has no music (the client turned it off): leave `\"music\"` null.")
+    return f"""The video you planned is finished: its {len(chapters)} chapters were produced from your plan, each by
+its own director, and joined. The client has watched it and wants a change. You are again running
+unattended: never pause for approval and never ask questions. Their words:
+
+{feedback.strip()}
+
+You are still the SHOWRUNNER. You make NO takes, NO clips and NO edit, and you never open a
+chapter's project: a chapter that must change is changed by its own director, from YOUR instruction
+for it. In this run you decide what the change touches, and you do yourself what belongs to the
+whole video. Run no `kit` command except `kit thumbnail`.
+
+The chapters as they were made (every line is in `{project}/artifacts/series.json`):
+{chr(10).join(listing)}
+
+Decide, in this order:
+
+1. IS IT STILL THIS VIDEO? A request for another topic, another presenter, another voice, another
+   language, a new structure, or changes to most of the chapters is a new video, not a change to
+   this one. Then write the answer file of step 5 with only
+   `{{"too_large": "<one plain sentence for the client: why this needs a new video>"}}` and stop.
+2. WHICH CHAPTERS CHANGE, and what each one's director must do. Touch the fewest chapters that
+   honor the request: a chapter you do not name is not opened and stays exactly as it is. For each
+   chapter you name, write an instruction its director can act on without seeing the client's
+   words or any other chapter: which line, shot, picture, graphic or sound changes, and how. When
+   spoken words change, give the line's id and its NEW text in full, written as a person would say
+   it, and change that line's text in `{project}/artifacts/series.json` to match. Line ids never
+   change and no line is added or removed: reword the lines that are there (a chapter may get a
+   few seconds longer or shorter). When a changed line is a chapter's first or last, tell that
+   director what the neighbouring chapter's adjoining line says.
+{music_step}
+4. WHAT IS POSTED WITH THE VIDEO is yours: change it yourself, now, where the change affects it.
+   - The post text `{project}/artifacts/post.json` (title, description, hashtags), by the rules it
+     was written under.
+   - The thumbnail. New words on the same picture: run `kit thumbnail` again as in your plan. A new
+     picture: make it as in your plan (from the portrait), then draw the words. It writes
+     `{project}/exports/thumbnail.jpg`: look at it once.
+   - The chapter titles a viewer sees in the player: `"sections"` in the plan file.
+5. THE ANSWER FILE `{project}/artifacts/revision.json`, exactly this shape:
+   `{{"summary": "<one plain sentence for the client: what changes>", "chapters": [{{"index": 2,
+   "instruction": "..."}}], "music": null, "post": false, "thumbnail": false}}`
+   `chapters` lists only the chapters that change (an empty list when the change is only about
+   the music or what the video is posted with); `post` and `thumbnail` say whether you changed
+   them in step 4.
+6. `{project}/RUN_REPORT.md`: bring the `## Summary` section it opens with up to date with the
+   video as it will be after the change (the client's section: short plain lines, no file, tool,
+   model or provider name, no command and no cost), and add a "Revision" section for the operator:
+   the request, what you decided for each chapter, every paid call with its cost.
+
+Budget: ${budget_usd:.2f} of paid generation for this run (only a new thumbnail picture costs
+here); keep logging costs to {project}/artifacts/cost_log.json. Progress notes: before each step,
+one short plain sentence about the video for the client who is watching.
+"""
 
 
 def build_revise_prompt(*, feedback: str, project_dir: Path, budget_usd: float,
