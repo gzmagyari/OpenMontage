@@ -43,10 +43,20 @@ export const ListReveal: React.FC<ListRevealProps> = (p) => {
   const longest = items.reduce((a, b) => (b.length > a.length ? b : a), '');
   const size = Math.max(34 * d.u, fitSize(longest, box.w - badge - 70 * d.u, 60 * d.u, 0.58));
   const titleIn = spring({frame: frame + HEAD_START, fps, config: {damping: 15, stiffness: 160}});
+  // The unit follows the frame's width, so on a wide frame a title and a few rows stand taller
+  // than the box and the centred overflow pushes the title off the top. Shrink the column to fit.
+  const titleSize = p.title ? fitSize(p.title, box.w, 84 * d.u, 0.6) : 0;
+  const rowH = Math.max(badge, size * 1.1 + 36 * d.u);
+  const parts = items.length + (p.title ? 1 : 0);
+  const contentH =
+    (p.title ? titleSize * 1.05 + 14 * d.u + (overlay ? 32 * d.u : 0) : 0) +
+    items.length * rowH +
+    Math.max(0, parts - 1) * 22 * d.u;
+  const fit = Math.min(1, box.h / Math.max(1, contentH));
   return (
     <div style={{position: 'absolute', inset: 0}}>
       {overlay ? null : <Backdrop spec={p.backdrop} />}
-      <div style={{position: 'absolute', left: box.x, top: box.y, width: box.w, height: box.h, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 22 * d.u}}>
+      <div style={{position: 'absolute', left: box.x, top: box.y, width: box.w, height: box.h, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 22 * d.u, ...(fit < 1 ? {transform: `scale(${fit})`, transformOrigin: 'center'} : {})}}>
         {p.title ? (
           <div style={{fontFamily: d.font, fontWeight: d.weight, fontSize: fitSize(p.title, box.w, 84 * d.u, 0.6), color: overlay ? d.ink : d.paper, lineHeight: 1.05, marginBottom: 14 * d.u, opacity: titleIn, transform: `translateY(${(1 - titleIn) * 24 * d.u}px)`, ...(overlay ? {...surface(d), padding: `${16 * d.u}px ${26 * d.u}px`, alignSelf: 'flex-start'} : {})}}>
             {p.title}
