@@ -4,9 +4,9 @@
 
 import type {
   Anchor, ClipSource, Diag, Edit, EnterSpec, LayoutSpec, MainItem, MotionSpec, Resolved, ResolvedClip,
-  ResolvedItem, ResolvedLayout, ResolvedMotion, ResolvedOverlay, Voice, VoiceLine, VoicePart, ZoneName,
+  ResolvedItem, ResolvedLayout, ResolvedMotion, ResolvedOverlay, ResolvedSound, Voice, VoiceLine, VoicePart, ZoneName,
 } from './types.ts';
-import {MIN_ITEM_FRAMES, TAKE_LIMIT_SECONDS} from './types.ts';
+import {DEFAULT_SOUND_VOLUME, MIN_ITEM_FRAMES, TAKE_LIMIT_SECONDS} from './types.ts';
 import {groupWords, takePhrases, timeGroups, type CaptionRules, type GroupSec} from './captions.ts';
 import {findPhrase, isUnspaced, occurrences, suggestions, tokenize, type SpokenWord} from './words.ts';
 import {parseSize, safeArea, zonesFor} from './zones.ts';
@@ -402,6 +402,19 @@ export function resolveEdit(input: ResolveInput): Resolved {
     });
   });
 
+  // ---- sound effects (laid over the soundtrack by `kit mix`)
+  const sounds: ResolvedSound[] = [];
+  (edit.sounds ?? []).forEach((sound, index) => {
+    const where = `sounds[${index}]`;
+    const moment = at(sound.at, `${where}.at`, {after: -Infinity, allowEnd: true});
+    if (moment === null) return;
+    if (moment < 0 || moment >= total) {
+      diag('error', 'sound-outside', `Sound "${sound.name}" would start at ${moment.toFixed(2)} s, outside the video (0 to ${total.toFixed(2)} s).`, where);
+      return;
+    }
+    sounds.push({name: sound.name, at: round3(moment), volume: typeof sound.volume === 'number' ? sound.volume : DEFAULT_SOUND_VOLUME});
+  });
+
   // ---- captions
   const wantCaptions = edit.captions?.enabled !== false && words.length > 0;
   const rules: Partial<CaptionRules> = {...input.captionRules};
@@ -446,6 +459,7 @@ export function resolveEdit(input: ResolveInput): Resolved {
     overlays,
     captions: {enabled: wantCaptions, variant: edit.captions?.variant ?? null, zone: edit.captions?.zone ?? 'lower', groups: captionGroups},
     audio: {mix},
+    sounds,
     pending: [...pending].sort(),
     voiceEstimated: estimated,
     diagnostics,

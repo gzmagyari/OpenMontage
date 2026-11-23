@@ -342,3 +342,35 @@ test("only what is started inside inherits Chrome's temp folder", async () => {
   // No folder: the environment is not touched at all.
   assert.equal(await withTempDir(env, null, async () => env.TMPDIR), '/tmp');
 });
+
+test('sound effects land on their moments, in seconds', () => {
+  const e = edit({sounds: [{name: 'pop', at: {word: 'Generative'}}, {name: 'whoosh', at: 2, volume: 0.5}, {name: 'ding', at: {item: 'm2'}}]});
+  assert.deepEqual(validateEdit(e).filter((d) => d.level === 'error'), []);
+  const r = resolveEdit({edit: e, voice: voice()});
+  assert.deepEqual(r.sounds.slice(0, 2), [{name: 'pop', at: 4.5, volume: 0.35}, {name: 'whoosh', at: 2, volume: 0.5}]);
+  assert.equal(r.sounds[2].name, 'ding');
+  assert.equal(r.sounds[2].at, r.main[1].from / r.fps);
+  assert.deepEqual(resolveEdit({edit: edit(), voice: voice()}).sounds, []);
+});
+
+test('an unknown sound, a volume out of range and a moment outside the video are refused', () => {
+  const bad = validateEdit(edit({sounds: [{name: 'kaboom', at: 1}, {name: 'pop', at: 1, volume: 3}, {name: 'pop'} as never]}));
+  assert.equal(bad.filter((d) => d.level === 'error').length, 3);
+  assert.ok(bad.some((d) => d.code === 'sound-unknown' && d.message.includes('whoosh')));
+  assert.ok(validateEdit(edit({sounds: 'pop' as never})).some((d) => d.where === 'sounds'));
+  const r = resolveEdit({edit: edit({sounds: [{name: 'pop', at: 999}, {name: 'pop', at: {word: 'nowhere'}}]}), voice: voice()});
+  assert.ok(r.diagnostics.some((d) => d.code === 'sound-outside'));
+  assert.ok(r.diagnostics.some((d) => d.code === 'anchor-word-not-found'));
+  assert.deepEqual(r.sounds, []);
+});
+
+test('a NumberedStep badge may rest beside tags, but two of them at once are flagged', () => {
+  const overlap = (overlays: Edit['overlays']) => {
+    const e = edit({overlays});
+    return lintResolved(resolveEdit({edit: e, voice: voice()}), e).filter((d) => d.code === 'overlay-overlap').length;
+  };
+  const step = (n: number, from: number) => ({scene: 'NumberedStep', props: {number: n, title: 'Write it down'}, from, for: 6});
+  assert.equal(overlap([step(1, 0), {tag: 'a quick label', from: 1, for: 3}]), 0);
+  assert.equal(overlap([step(1, 0), step(2, 3)]), 1);
+  assert.equal(overlap([{tag: 'one label', from: 1, for: 3}, {tag: 'another label', from: 2, for: 3}]), 1);
+});

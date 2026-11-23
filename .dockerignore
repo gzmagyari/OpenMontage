@@ -34,6 +34,8 @@ tests
 *.mov
 *.wav
 *.mp3
+# The video kit's own sound effects are part of the kit.
+!remotion-composer/kit/sounds/*.mp3
 docs/images
 gcp-*.json
 *-service-account.json

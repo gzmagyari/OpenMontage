@@ -1,7 +1,7 @@
 // Checks the shape of an edit before anything is resolved or rendered. Every finding names the
 // place in the file and says what is accepted there.
 
-import type {Diag} from './types.ts';
+import {BUILTIN_SOUNDS, MAX_SOUNDS, type Diag} from './types.ts';
 import {SAFE_PROFILES, parseSize} from './zones.ts';
 
 export const ENTER_TYPES = ['none', 'cut', 'fade', 'slide-left', 'slide-right', 'slide-up', 'slide-down', 'whip', 'punch', 'wipe', 'flash'];
@@ -13,7 +13,7 @@ const CLIP_KEYS = [...SOURCES, 'props', 'motion', 'fit', 'start', 'speed', 'audi
 const MAIN_KEYS = [...CLIP_KEYS, 'id', 'layout', 'until', 'for', 'enter'];
 const OVERLAY_KINDS = ['tag', 'card', 'text', 'scene'];
 const OVERLAY_KEYS = [...OVERLAY_KINDS, 'id', 'props', 'from', 'until', 'for', 'zone'];
-const ROOT_KEYS = ['canvas', 'target_seconds', 'voice', 'music', 'audio', 'captions', 'main', 'overlays'];
+const ROOT_KEYS = ['canvas', 'target_seconds', 'voice', 'music', 'audio', 'captions', 'main', 'overlays', 'sounds'];
 const ANCHOR_KINDS = ['t', 'word', 'line', 'voice', 'item', 'end'];
 
 type Obj = Record<string, unknown>;
@@ -177,6 +177,27 @@ export function validateEdit(edit: unknown): Diag[] {
         if (ov.until !== undefined) anchor(ov.until, `${where}.until`);
         if (ov.for !== undefined && (!isNum(ov.for) || ov.for <= 0)) err(`${where}.for`, '"for" is a duration in seconds.');
         if (ov.zone !== undefined && !ZONES.includes(ov.zone as string)) err(`${where}.zone`, `zone is one of: ${ZONES.join(', ')}.`);
+      });
+    }
+  }
+
+  if (edit.sounds !== undefined) {
+    if (!Array.isArray(edit.sounds)) err('sounds', 'sounds must be a list like [{"name": "pop", "at": {"word": "three"}}].');
+    else {
+      if (edit.sounds.length > MAX_SOUNDS) err('sounds', `A video carries at most ${MAX_SOUNDS} sound effects (this one names ${edit.sounds.length}).`);
+      edit.sounds.forEach((sound, i) => {
+        const where = `sounds[${i}]`;
+        if (!isObj(sound)) return err(where, 'Each sound is an object like {"name": "pop", "at": {"word": "three"}, "volume": 0.35}.');
+        unknownKeys(sound, ['name', 'at', 'volume'], where);
+        if (!isStr(sound.name) || !BUILTIN_SOUNDS.includes(sound.name)) {
+          const near = isStr(sound.name) ? BUILTIN_SOUNDS.find((s) => s.startsWith((sound.name as string).slice(0, 3))) : undefined;
+          err(`${where}.name`, `name is one of the kit's sound effects: ${BUILTIN_SOUNDS.join(', ')}${near ? ` (did you mean "${near}"?)` : ''}.`, 'sound-unknown');
+        }
+        if (sound.at === undefined) err(`${where}.at`, 'at is the moment the sound starts: seconds, or a moment such as {"word": "three"}.');
+        else anchor(sound.at, `${where}.at`);
+        if (sound.volume !== undefined && (!isNum(sound.volume) || sound.volume <= 0 || sound.volume > 1)) {
+          err(`${where}.volume`, 'volume is a number above 0, at most 1 (0.35 when left out).');
+        }
       });
     }
   }

@@ -212,8 +212,25 @@ function soundtrackFindings(edit, resolved, named, pending) {
     const musicAt = music ? mtime(path.join(project, music)) : null;
     if (made !== null && voiceAt !== null && voiceAt > made + 1000) stale('The voice was timed again after the soundtrack was mixed.');
     else if (made !== null && musicAt !== null && musicAt > made + 1000) stale('The music file changed after the soundtrack was mixed.');
+    else if (!sameSounds(resolved.sounds ?? [], laidSounds())) stale('The sound effects in the edit are not the ones the soundtrack was mixed with.');
   }
   return diags;
+}
+
+/** The sound effects the kit's own mix carries (`kit mix` records them beside it). */
+function laidSounds() {
+  try {
+    const record = JSON.parse(fs.readFileSync(path.join(work, 'mix.json'), 'utf8'));
+    return Array.isArray(record.sounds) ? record.sounds : [];
+  } catch {
+    return [];
+  }
+}
+
+function sameSounds(want, laid) {
+  if (want.length !== laid.length) return false;
+  return want.every((s, i) => laid[i] && s.name === laid[i].name && Math.abs(s.at - Number(laid[i].at)) <= 0.05
+    && Math.abs(s.volume - Number(laid[i].volume)) <= 0.001);
 }
 
 /** Everything `check` knows: the resolved timeline and every finding. */

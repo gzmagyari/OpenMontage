@@ -9,6 +9,8 @@
   kit mix                    the soundtrack: voice on the spine, music under it, -14 LUFS
   kit render [--name NAME]   the final video into exports/, verified
   kit cover [--at SECONDS]   one frame of the finished video as exports/cover.jpg (the post's cover)
+  kit thumbnail --image FILE --words "..." [--accent "..."] [--side left|right]
+                             a 1280x720 thumbnail: the picture with big drawn words (exports/thumbnail.jpg)
 """
 
 from __future__ import annotations
@@ -47,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
         index = rest.index("--project")
         del rest[index:index + 2]
 
-    known = NODE_COMMANDS | {"init", "look", "voice", "mix", "cover"}
+    known = NODE_COMMANDS | {"init", "look", "voice", "mix", "cover", "thumbnail"}
     if command in known and command != "init" and not (project / "composition").is_dir():
         print(f"kit: {project} is not a job's project directory (it has no composition/). "
               f"Run kit there, or pass --project DIR.", file=sys.stderr)
@@ -89,21 +91,41 @@ def main(argv: list[str] | None = None) -> int:
     if command == "mix":
         from lib.videokit import mix
         # The video's length comes from the resolved timeline, so sound and picture end together.
-        total = None
+        total, sounds = None, []
         if _node(project, "resolve", ["--draft"]) == 0:
             try:
                 resolved = json.loads((project / "work" / "kit" / "resolved.json").read_text(encoding="utf-8"))
                 total = resolved["durationInFrames"] / resolved["fps"]
+                sounds = list(resolved.get("sounds") or [])
             except (OSError, ValueError, KeyError):
-                total = None
+                total, sounds = None, []
         try:
-            made = mix.build(project, total_seconds=total)
+            made = mix.build(project, total_seconds=total, sounds=sounds)
         except mix.MixError as exc:
             print(f"kit: {exc}", file=sys.stderr)
             return 2
         length = f"{made['seconds']:.2f} s" if made["seconds"] else "the length of the voice"
         music = f" with {made['music']}" if made["music"] else ", no music"
-        print(f"Mixed {made['voice_parts']} voice part(s){music} into {made['file']} ({length}). The edit uses it automatically.")
+        effects = f", {made['sounds']} sound effect(s)" if made.get("sounds") else ""
+        print(f"Mixed {made['voice_parts']} voice part(s){music}{effects} into {made['file']} ({length}). The edit uses it automatically.")
+        return 0
+
+    if command == "thumbnail":
+        from lib.videokit import thumb
+        picture, words = _option(rest, "image"), _option(rest, "words")
+        if not picture or not (words or _option(rest, "accent")):
+            print('kit: thumbnail needs --image FILE and --words "..." (plus --accent "..." for the line in the '
+                  "accent colour, and --side left|right: the side the words stand on).", file=sys.stderr)
+            return 2
+        try:
+            made = thumb.make(project, image=picture, words=words or "", accent=_option(rest, "accent"),
+                              side=_option(rest, "side", "right") or "right", colour=_option(rest, "colour"))
+        except thumb.ThumbnailError as exc:
+            print(f"kit: {exc}", file=sys.stderr)
+            return 2
+        print(f"Thumbnail: {made['file']} ({made['width']}x{made['height']}), words on the {made['side']}: "
+              f"{' / '.join(made['words'] + made['accent'])}. Look at it once: the face clear, every word readable "
+              "at the size of a stamp, nothing important under the words.")
         return 0
 
     if command == "cover":

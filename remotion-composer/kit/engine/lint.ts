@@ -52,6 +52,11 @@ export function lintResolved(resolved: Resolved, edit: Edit, meta: LookMeta = {}
       const za = zoneOf(a);
       const zb = zoneOf(b);
       const sameArea = za === zb || za === 'full' || zb === 'full';
+      // A NumberedStep rests as a small badge in a corner for as long as its step is explained,
+      // with tags and stickers coming and going beside it. Only two of them at once are a mistake.
+      const stepA = a.kind === 'scene' && a.name === 'NumberedStep';
+      const stepB = b.kind === 'scene' && b.name === 'NumberedStep';
+      if (stepA !== stepB) continue;
       const overlap = Math.min(a.to, b.to) - Math.max(a.from, b.from);
       if (sameArea && overlap > 3) {
         d('warning', 'overlay-overlap', `"${a.text ?? a.name}" and "${b.text ?? b.name}" share the ${za === 'full' ? zb : za} zone for ${sec(overlap)} s (${sec(Math.max(a.from, b.from))} to ${sec(Math.min(a.to, b.to))} s). End the first before the second starts, or move one.`, `${a.id},${b.id}`);

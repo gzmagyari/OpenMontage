@@ -80,6 +80,9 @@ export type CaptionSpec = {
   phrases?: string[];
 };
 
+/** A sound effect laid over the soundtrack: one of the kit's own (BUILTIN_SOUNDS), at a moment. */
+export type SoundSpec = {name: string; at: Anchor; volume?: number};
+
 export type Edit = {
   canvas?: {size?: string; fps?: number; safe?: string};
   target_seconds?: number;
@@ -89,6 +92,7 @@ export type Edit = {
   captions?: CaptionSpec;
   main: MainItem[];
   overlays?: OverlayItem[];
+  sounds?: SoundSpec[];
 };
 
 // ---- voice timings (work/kit/voice.json, written by `kit voice`; estimated from the text before that)
@@ -154,6 +158,9 @@ export type ResolvedOverlay = {
   zone: ZoneName | null;
 };
 
+/** A sound effect on the timeline: `at` in seconds (the soundtrack is built by `kit mix`, in seconds). */
+export type ResolvedSound = {name: string; at: number; volume: number};
+
 export type CaptionWord = {text: string; from: number; to: number};
 export type CaptionGroup = {from: number; to: number; words: CaptionWord[]; spaced: boolean; rtl: boolean};
 
@@ -172,6 +179,8 @@ export type Resolved = {
   overlays: ResolvedOverlay[];
   captions: {enabled: boolean; variant: string | null; zone: ZoneName; groups: CaptionGroup[]};
   audio: {mix: string | null};
+  /** Sound effects `kit mix` lays over the soundtrack. */
+  sounds: ResolvedSound[];
   /** Assets the edit names that are not on disk yet. */
   pending: string[];
   voiceEstimated: boolean;
@@ -181,4 +190,8 @@ export type Resolved = {
 
 export const MIN_ITEM_FRAMES = 4;
 export const TAKE_LIMIT_SECONDS = 14.5;
-export const BUILTIN_SCENES = ['BeforeAfter', 'KineticText', 'ListReveal', 'QuoteCard', 'ScreenDemo', 'StatCount', 'Sticker'];
+export const BUILTIN_SCENES = ['BeforeAfter', 'KineticText', 'ListReveal', 'NumberedStep', 'QuoteCard', 'ScreenDemo', 'StatCount', 'Sticker'];
+/** The sound effects the kit ships (remotion-composer/kit/sounds/<name>.mp3; a test compares the two). */
+export const BUILTIN_SOUNDS = ['boom', 'click', 'crickets', 'ding', 'pop', 'register', 'rewind', 'riser', 'scratch', 'shutter', 'sting', 'tick', 'typing', 'whoosh', 'womp'];
+export const DEFAULT_SOUND_VOLUME = 0.35;
+export const MAX_SOUNDS = 60;
