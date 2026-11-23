@@ -33,23 +33,27 @@ VideoStyle = Literal["promote", "mention"]
 VideoProfile = Literal["ugc-ad", "tiktok", "youtube"]
 VideoResolution = Literal["480p", "768p"]
 
-# Per-profile duration windows, seconds. "youtube" is capped at 5 minutes until the chaptered
-# long-form pipeline exists (plans: openmontage_profiles_resolution.md, 2026-11-19). The general
+# Per-profile duration windows, seconds. "youtube" runs to 30 minutes: above 90 seconds it is made
+# in chapters (engine/agent/series.py), one chapter a minute, so its length is a matter of how many
+# chapters there are (the window was 5 minutes until that pipeline was proven, 2026-11-23). The general
 # "tiktok" recipe runs to 90 seconds since 2026-11-23: host videos that break out on TikTok run
 # just past a minute, and its creator payouts count only videos of a minute or more.
 PROFILE_DURATIONS: dict[str, tuple[float, float]] = {
     "ugc-ad": (10, 60),
     "tiktok": (10, 90),
-    "youtube": (30, 300),
+    "youtube": (30, 1800),
 }
+# The largest paid-generation budget a job may be given, USD. A 30-minute video's generation runs to
+# about $100; an ad's to a few dollars (the caller sets each job's own budget well inside this).
+MAX_BUDGET_USD = 500
 
 
 class VideoOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    duration_seconds: float = Field(default=30, ge=10, le=300)
+    duration_seconds: float = Field(default=30, ge=10, le=1800)
     language: str = Field(default="en", min_length=2, max_length=8)
-    max_budget_usd: float | None = Field(default=None, gt=0, le=100)
+    max_budget_usd: float | None = Field(default=None, gt=0, le=MAX_BUDGET_USD)
     # Unset means the profile's default: burned word captions ON for the TikTok-format
     # profiles, OFF for youtube (YouTube has its own CC; the youtube profile renders any
     # requested captions as subtitles, not word pops).
@@ -65,7 +69,8 @@ class VideoOptions(BaseModel):
         default="ugc-ad",
         description="What kind of video this is. 'ugc-ad' is the TikTok ad recipe (the default, 10-60 "
                     "seconds). 'tiktok' is a 9:16 video driven by the prompt's content, with no ad framing "
-                    "(10-90 seconds). 'youtube' is a wide 16:9 video (30-300 seconds).")
+                    "(10-90 seconds). 'youtube' is a wide 16:9 video (30-1800 seconds; above 90 "
+                    "seconds it is made in chapters).")
     segmented: Literal["auto", "on", "off"] = Field(
         default="auto",
         description="Whether the video is made as chapters in parallel and then joined. 'auto' does "
@@ -74,7 +79,8 @@ class VideoOptions(BaseModel):
                                    description="About how long each chapter of a segmented video is.")
     max_parallel_chapters: int | None = Field(
         default=None, ge=1, le=50,
-        description="At most this many chapters at once. Unset: every chapter at once.")
+        description="At most this many chapters at once. Unset: as many as the server runs agent "
+                    "sessions at once; the rest follow as chapters finish.")
     resolution: VideoResolution = Field(
         default="768p",
         description="The generation tier for takes and clips, and the canvas that goes with it. "
@@ -157,7 +163,7 @@ class BudgetUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    max_budget_usd: float = Field(..., gt=0, le=100)
+    max_budget_usd: float = Field(..., gt=0, le=MAX_BUDGET_USD)
 
 
 class ToolRunRequest(BaseModel):

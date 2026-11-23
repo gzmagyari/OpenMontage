@@ -22,7 +22,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from engine.agent.activity import ActivityFeed
-from engine.agent.brief import (build_brief, build_post_prompt, build_revise_prompt, clean_profile,
+from engine.agent.brief import (build_brief, build_chapter_revise_prompt, build_post_prompt, build_revise_prompt,
+                                clean_profile,
                                 clean_resolution, clean_style, realism_on)
 from engine.agent.budget import BudgetMeter
 from engine.agent.session import (AgentAuthError, AgentSession, AgentUnavailable, RunOutcome,
@@ -500,7 +501,8 @@ async def _run_agent_job(ctx: JobContext, *, prompt: str, project_dir: Path,
                          claude_cost_baseline: float = 0.0,
                          language: str = "en", style: str = "promote",
                          profile: str = "ugc-ad", expect_video: bool = True,
-                         need_post: bool = True) -> dict[str, Any]:
+                         need_post: bool = True, claude_cap_usd: float | None = None,
+                         session_wall_minutes: float | None = None) -> dict[str, Any]:
     settings = ctx.settings
     agent_dir = (ctx.job_dir / "agent").resolve()
     agent_dir.mkdir(parents=True, exist_ok=True)
@@ -517,7 +519,8 @@ async def _run_agent_job(ctx: JobContext, *, prompt: str, project_dir: Path,
     stages = StageTracker()
     model = getattr(settings, "agent_model", "claude-haiku-5-5")
     effort = getattr(settings, "agent_effort", None)
-    wall_minutes = getattr(settings, "agent_wall_time_minutes", 45)
+    # The deployment's wall time for one session, unless the caller sets this session's own.
+    wall_minutes = session_wall_minutes or getattr(settings, "agent_wall_time_minutes", 45)
 
     # Live money state. Every tool call in the session checks the budget file and appends to the
     # job's tool ledger; the runner keeps the file current and mirrors the ledger into the job.
@@ -639,7 +642,10 @@ async def _run_agent_job(ctx: JobContext, *, prompt: str, project_dir: Path,
     # Each session runs in its own box (engine/sandbox/): no provider key, no other job and no
     # network inside; Claude, paid tools and public websites only through the job's sockets.
     boxed = getattr(settings, "agent_sandbox", "off") == "required"
-    claude_cap = float(getattr(settings, "agent_max_claude_usd", None) or 3.0)
+    # The session's model allowance: the deployment's, unless the caller sets one for this session
+    # (the plan of a long chaptered video writes and checks many minutes of script).
+    session_claude_cap = claude_cap_usd or getattr(settings, "agent_max_claude_usd", None)
+    claude_cap = float(session_claude_cap or 3.0)
     llm_upstream = getattr(settings, "agent_llm_upstream", None)
     if llm_upstream and not boxed:
         raise JobFailed("agent_unavailable",
@@ -690,7 +696,7 @@ async def _run_agent_job(ctx: JobContext, *, prompt: str, project_dir: Path,
             model=model,
             effort=effort,
             max_turns=getattr(settings, "agent_max_turns", 500),
-            max_claude_usd=getattr(settings, "agent_max_claude_usd", None),
+            max_claude_usd=session_claude_cap,
             composer_model=getattr(settings, "composer_model", None),
             resume=session_resume,
             fork=session_fork,
@@ -1040,7 +1046,8 @@ async def run_resume(ctx: JobContext) -> dict[str, Any]:
         return await _run_agent_job(ctx, prompt=prompt, project_dir=project_dir, resume=resume, fork=fork,
                                     cost_log_baseline=baseline, claude_cost_baseline=claude_baseline,
                                     language=str(root.get("language") or "en"), style=clean_style(root.get("style")),
-                                    profile=clean_profile(root.get("profile")))
+                                    profile=clean_profile(root.get("profile")),
+                                    need_post=not isinstance(root.get("chapter"), dict))
 
 
 async def run_revise(ctx: JobContext) -> dict[str, Any]:
@@ -1061,9 +1068,19 @@ async def run_revise(ctx: JobContext) -> dict[str, Any]:
     # A revision keeps the language and the style of the video it revises.
     root = _root_options(ctx.services.store, parent)
     style = clean_style(root.get("style"))
-    prompt = _RESTARTED_PROMPT if own_session else build_revise_prompt(
-        feedback=ctx.job.request.get("feedback", ""), project_dir=project_dir, budget_usd=ctx.max_budget_usd,
-        style=style)
+    # A chapter of a chaptered video (engine/agent/series.py, revise_series): its director gets the
+    # showrunner's instruction for it, and the result is still only that chapter.
+    chapter = root.get("chapter") if isinstance(root.get("chapter"), dict) else None
+    if own_session:
+        prompt = _RESTARTED_PROMPT
+    elif chapter:
+        prompt = build_chapter_revise_prompt(
+            instruction=ctx.job.request.get("feedback", ""), project_dir=project_dir,
+            budget_usd=ctx.max_budget_usd, chapter=chapter)
+    else:
+        prompt = build_revise_prompt(
+            feedback=ctx.job.request.get("feedback", ""), project_dir=project_dir, budget_usd=ctx.max_budget_usd,
+            style=style)
     baseline = _cost_log_baseline(ctx, project_dir)
     exports = _exports_baseline(ctx, project_dir)
     parent_claude = float((parent.result.get("agent") or {}).get("cost_usd") or 0.0)
@@ -1072,4 +1089,4 @@ async def run_revise(ctx: JobContext) -> dict[str, Any]:
                                     fork=not own_session, exports_baseline=exports, cost_log_baseline=baseline,
                                     claude_cost_baseline=parent_claude,
                                     language=str(root.get("language") or "en"), style=style,
-                                    profile=clean_profile(root.get("profile")))
+                                    profile=clean_profile(root.get("profile")), need_post=not chapter)

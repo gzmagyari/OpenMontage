@@ -112,13 +112,27 @@ async def run_tool(ctx: JobContext) -> dict[str, Any]:
             "seconds": result.duration_seconds}
 
 
+def by_video(series_runner: Any, video_runner: Any) -> Any:
+    """A resume or a revision is of a chaptered video's own run (the SERIES job, or a job built on
+    it), or of an ordinary video job (a chapter is one). The first goes to the series runner."""
+    async def run(ctx: JobContext) -> dict[str, Any]:
+        from engine.agent.series import series_root
+
+        if series_root(ctx.store, ctx.job) is not None:
+            return await series_runner(ctx)
+        return await video_runner(ctx)
+
+    return run
+
+
 def build_runners() -> dict[JobKind, Any]:
     from engine.agent import run_resume, run_revise, run_video
 
-    from engine.agent.series import run_series
+    from engine.agent.series import resume_series, revise_series, run_series
 
-    return {JobKind.TOOL_RUN: run_tool, JobKind.VIDEO: run_video, JobKind.REVISE: run_revise,
-            JobKind.RESUME: run_resume, JobKind.SERIES: run_series}
+    return {JobKind.TOOL_RUN: run_tool, JobKind.VIDEO: run_video,
+            JobKind.REVISE: by_video(revise_series, run_revise),
+            JobKind.RESUME: by_video(resume_series, run_resume), JobKind.SERIES: run_series}
 
 
-__all__ = ["build_runners", "run_tool"]
+__all__ = ["build_runners", "by_video", "run_tool"]

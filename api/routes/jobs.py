@@ -88,6 +88,13 @@ async def get_job(
         journal = request.app.state.store.job_dir(job_id) / "agent" / "journal.jsonl"
         if journal.is_file():
             data["transcript"] = _read_journal(journal, transcript_offset, transcript_limit)
+    # A chaptered video's own jobs also list its chapters (title, state, progress). Its chat stream
+    # above already carries the chapters' notes and steps, each marked with its chapter.
+    from engine.agent.series import chapters_view
+
+    chapters = chapters_view(request.app.state.store, request.app.state.settings, job)
+    if chapters is not None:
+        data["chapters"] = chapters
     return data
 
 
@@ -171,6 +178,11 @@ async def set_budget(request: Request, job_id: str, body: BudgetUpdate):
     lowering the budget to what is already spent makes the run stop buying and
     export the best cut. Raising it mid-run is allowed too (e.g. after the customer
     topped up).
+
+    A chaptered video shares what is left of the new budget among the chapters
+    still to finish: one being made stops buying when nothing is left, and one
+    not yet started waits. When no chapter can go on, the job ends stopped
+    (``error.code`` ``budget_reached``) with everything kept, to be resumed.
     """
     job = _job_or_404(request, job_id)
     if job.status == JobStatus.DRAFT:
@@ -204,9 +216,10 @@ async def cancel_job(request: Request, job_id: str, purge: bool = Query(False)):
 async def stop_job(request: Request, job_id: str):
     """Stop a running video job and keep it to resume: it ends ``cancelled`` with ``stopped: true``,
     and its project, agent session and cost so far stay until it is resumed or purged. A job that
-    has not started yet is cancelled (there is nothing to keep)."""
+    has not started yet is cancelled (there is nothing to keep). A chaptered video stops every
+    chapter being made and keeps them all: its plan, its finished chapters and the ones in progress."""
     job = _job_or_404(request, job_id)
-    if job.kind not in (JobKind.VIDEO, JobKind.REVISE, JobKind.RESUME):
+    if job.kind not in (JobKind.VIDEO, JobKind.REVISE, JobKind.RESUME, JobKind.SERIES):
         raise error(status.HTTP_409_CONFLICT, "not_stoppable", "Only video jobs can be stopped")
     job = request.app.state.manager.stop_job(job_id)
     return job.public(base_url(request))
@@ -215,7 +228,9 @@ async def stop_job(request: Request, job_id: str):
 @router.post("/jobs/{job_id}/resume", status_code=status.HTTP_202_ACCEPTED)
 async def resume_job(request: Request, job_id: str, body: ResumeRequest):
     """Continue a stopped job in a new job (kind ``resume``): the same project and agent session,
-    reusing everything it already made. Poll the new job like any other."""
+    reusing everything it already made. Poll the new job like any other. A chaptered video makes
+    only what is missing: its plan is never paid twice and its finished chapters are kept. It may
+    also have stopped itself (``error.code`` ``chapter_failed`` or ``budget_reached``)."""
     parent = _job_or_404(request, job_id)
     if not parent.stopped or parent.status != JobStatus.CANCELLED:
         raise error(status.HTTP_409_CONFLICT, "not_resumable", "Only a stopped job can be resumed")
@@ -262,8 +277,16 @@ async def download_job_file(request: Request, job_id: str, name: str):
 
 @router.post("/jobs/{job_id}/revise", status_code=status.HTTP_202_ACCEPTED)
 async def revise_job(request: Request, job_id: str, body: ReviseRequest):
+    """Change a finished video by the client's words, in a new job (kind ``revise``). A chaptered
+    video is changed chapter by chapter: only the chapters the change touches are opened, and the
+    whole is joined again."""
+    from engine.agent.series import series_root
+
     parent = _job_or_404(request, job_id)
-    if parent.kind not in (JobKind.VIDEO, JobKind.REVISE) or parent.status != JobStatus.COMPLETED:
+    # A chaptered video's finished run is its SERIES job, or the resume that finished it.
+    revisable = parent.kind in (JobKind.VIDEO, JobKind.REVISE, JobKind.SERIES) or (
+        parent.kind == JobKind.RESUME and series_root(request.app.state.store, parent) is not None)
+    if not revisable or parent.status != JobStatus.COMPLETED:
         raise error(status.HTTP_409_CONFLICT, "not_revisable", "Only completed video jobs can be revised")
     payload = {"parent_job_id": job_id, "feedback": body.feedback,
                "options": body.options.model_dump(exclude_unset=True) if body.options else None}

@@ -104,6 +104,13 @@ def test_video_options_validate_duration_per_profile():
     from api.schemas import VideoOptions
 
     assert VideoOptions(profile="youtube", duration_seconds=300).duration_seconds == 300
+    # A YouTube video runs to 30 minutes (it is made in chapters above 90 seconds).
+    assert VideoOptions(profile="youtube", duration_seconds=1800).duration_seconds == 1800
+    with pytest.raises(ValueError):
+        VideoOptions(profile="youtube", duration_seconds=1801)
+    assert VideoOptions(profile="youtube", duration_seconds=1800, max_budget_usd=400).max_budget_usd == 400
+    with pytest.raises(ValueError):
+        VideoOptions(profile="youtube", duration_seconds=1800, max_budget_usd=501)
     assert VideoOptions(profile="youtube", duration_seconds=30, resolution="480p").resolution == "480p"
     with pytest.raises(ValueError):
         VideoOptions(profile="youtube", duration_seconds=20)

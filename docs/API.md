@@ -47,7 +47,7 @@ Configuration is env-driven (see `.env.example`): `FAL_KEY`, `ANTHROPIC_API_KEY`
 | `DELETE /v1/jobs/{id}` | Cancel (queued or running). With `?purge=true`: delete a finished job now, with its project and the finished jobs built on it (409 `still_active` while one runs). |
 | `POST /v1/jobs/{id}/stop` | Stop a running video job and keep it: it ends `cancelled` with `stopped: true` and error code `stopped`, with its project, agent session and cost so far kept until it is resumed or purged (never expired). A job not started yet is just cancelled. |
 | `POST /v1/jobs/{id}/resume` | Continue a stopped job in a new job of kind `resume`: the same project and (forked) agent session, reusing everything it made. `options.max_budget_usd` is this run's own budget; its ledger holds only what it adds. 409 `not_resumable` unless the job was stopped; an active resume is returned instead of a second one. |
-| `POST /v1/jobs/{id}/revise` | Feedback on a completed video -> revision job: the agent session is *resumed* with the feedback, in the same project, reusing every asset that still fits. |
+| `POST /v1/jobs/{id}/revise` | Feedback on a completed video -> revision job: the agent session is *resumed* with the feedback, in the same project, reusing every asset that still fits. A chaptered video is changed chapter by chapter (see "Chaptered videos"). |
 | `POST /v1/assets` / `GET /v1/assets/{id}[/content]` | Upload once, reference by `asset_id` (de-duplicated by content). |
 | `GET /healthz`, `GET /readyz`, `GET /v1/capabilities`, `GET /v1/stats` | Health and introspection. |
 | `GET /v1/tools`, `POST /v1/tools/{name}/runs` | Internal: run one registry tool as a job (`OPENMONTAGE_ENABLE_TOOL_API=1`; code-executing tools are deny-listed; file inputs are `asset:<id>` strings). |
@@ -218,6 +218,51 @@ $1.50 all-in and ~9 minutes wall time on Haiku 5.5. A revision job's ledger hold
 revision spent: it works in the first job's project and keeps logging to the same cost log, so
 the entries the log already held when the revision started are not counted again (the baseline
 is kept per job, so a revision resumed after a restart keeps its own earlier entries).
+
+## Chaptered videos (a long YouTube video)
+
+A `"youtube"` video runs from 30 seconds to 30 minutes (`duration_seconds` up to 1800). Above 90
+seconds it is made in chapters of about a minute (`segmented`, `chapter_seconds`): the job is of
+kind `series`. One director plans the whole video (script, presenter, voice, look, thumbnail, post
+text), the chapters are made at the same time by a director each, and code joins them under one
+music bed. `max_parallel_chapters` caps how many are made at once (unset: as many as the server
+runs agent sessions at once; the rest follow as chapters finish). `max_budget_usd` may be up to
+500: a half-hour video's paid generation runs to about 100. A video above five minutes gets its
+music as several tracks crossfaded into one bed, and a lighter picture setting at the join.
+
+Everything a client does with a video job it does with this one, through the same calls:
+
+- **Poll** `GET /v1/jobs/{id}`. `cost` shows the chapters' spend while they are made, line for
+  line (`ch2 <item>`; a chapter's try that failed stays on it as `ch2 (try 1) <item>`), so a live
+  meter moves and `cost.spent_usd` is the whole video's. `transcript.events` carries the chapters'
+  sentences and steps too, each with `"chapter": <number>` (a step's id is `c<number>-<its id>`).
+  `chapters` lists every chapter: `index`, `title`, `seconds`, `status` (`waiting`, `queued`,
+  `running`, `completed`, `failed`, `cancelled`, `stopped`), `stage`, `progress`, and `changing`
+  while a change to it is being made. It is an empty list while the video is still being planned.
+- **Budget** `POST /v1/jobs/{id}/budget`. What is left of the new budget after everything bought
+  so far is shared among the chapters still to finish. Lowered to the paid spend, the chapters being
+  made stop buying and finish with what they have, and a chapter not yet started is not started.
+- **Stop** `POST /v1/jobs/{id}/stop` stops every chapter being made and keeps all of it: the plan,
+  the finished chapters and the ones in progress.
+- **Resume** `POST /v1/jobs/{id}/resume` makes only what is missing, in a new job of kind `resume`
+  that bills only what it adds: the plan is never paid twice, a finished chapter is kept, a chapter
+  that was being made goes on in its own session. A video also stops ITSELF, with everything kept,
+  when it cannot go on: `error.code` is `chapter_failed` (a chapter failed twice; the others were
+  still finished first) or `budget_reached` (the budget cannot start the remaining chapters). It
+  ends `cancelled` with `stopped: true`, exactly like a stop by the client, and a resume continues it.
+- **Revise** `POST /v1/jobs/{id}/revise` on the finished video (the `series` job, the resume that
+  finished it, or an earlier revision). The showrunner's own session reads the request and decides
+  which chapters it touches; each of those is changed by its own director in its own project, the
+  others are not opened, and the video is joined again. A change to the music alone makes a new bed
+  and joins; a change to the post text or the thumbnail alone touches no chapter and keeps the joined
+  video. The result has `revision`: `{"summary", "chapters": [2], "music", "post", "thumbnail"}`.
+  A request that needs another video (another presenter, voice, topic, or changes to most chapters)
+  fails with `revision_too_large` and the reason in plain words; one that names nothing fails with
+  `revision_empty`. A revision that fails changes nothing: the video, its post text and its
+  thumbnail stay as they were. A revision can be stopped and resumed like any job.
+
+A chaptered video's jobs (its chapters, its resumes, its revisions) are kept as long as any one
+of them is: a change made on the third day still joins the chapters made on the first.
 
 ## Docker
 
