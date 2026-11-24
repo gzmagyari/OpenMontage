@@ -132,6 +132,21 @@ def test_video_options_validate_duration_per_profile():
     assert VideoOptions(profile="youtube", duration_seconds=60, captions=True).captions is True
 
 
+def test_a_prompt_holds_a_whole_long_script():
+    """A YouTube video runs to 30 minutes, so a prompt may be its whole script (about 4,500 spoken words): up to
+    30,000 characters, on a new job and on a draft's edit alike."""
+    from api.schemas import PROMPT_MAX, VideoPatch, VideoRequest
+
+    assert PROMPT_MAX == 30000
+    script = "word " * 6000
+    assert len(VideoRequest(prompt=script).prompt) == 30000
+    assert len(VideoPatch(prompt=script).prompt) == 30000
+    with pytest.raises(ValueError):
+        VideoRequest(prompt=script + "x")
+    with pytest.raises(ValueError):
+        VideoPatch(prompt=script + "x")
+
+
 def test_reference_roles_accept_footage():
     from api.schemas import ReferenceIn
 

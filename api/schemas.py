@@ -108,10 +108,15 @@ class VideoOptions(BaseModel):
         return self
 
 
+# The longest prompt a job takes: room for a whole script of a 30-minute YouTube video (about 4,500 spoken
+# words), not only a short brief. Each app keeps its own, usually smaller, limit in front of this one.
+PROMPT_MAX = 30000
+
+
 class VideoRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    prompt: str | None = Field(default=None, min_length=3, max_length=4000,
+    prompt: str | None = Field(default=None, min_length=3, max_length=PROMPT_MAX,
                                description="What the video should be. Required unless draft=true")
     references: list[ReferenceIn] = Field(default_factory=list, max_length=12)
     options: VideoOptions = Field(default_factory=lambda: VideoOptions())
@@ -133,7 +138,7 @@ class VideoPatch(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    prompt: str | None = Field(default=None, min_length=3, max_length=4000)
+    prompt: str | None = Field(default=None, min_length=3, max_length=PROMPT_MAX)
     references: list[ReferenceIn] | None = Field(default=None, max_length=12)
     options: VideoOptions | None = None
 
