@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 
 from jsonschema import Draft202012Validator
 
+from tools import fal_gateway
 from tools.provider_pricing import PriceQuoteRequired
 
 from tools.base_tool import (
@@ -129,7 +130,9 @@ class FalMedia(BaseTool):
         return info
 
     def _pricing(self, routes):
-        prices = {op: self.unit_prices[e] for op, e in routes.items() if e in self.unit_prices}
+        # A route the local GPU gateway makes (tools/fal_gateway.py) is free there.
+        prices = {op: 0.0 if fal_gateway.local_route(e) else self.unit_prices[e]
+                  for op, e in routes.items() if e in self.unit_prices}
         if len(prices) == len(routes):
             return {"pricing_status": "priced", "usd_per_output_second": prices}
         return {"pricing_status": "quote_required"}
@@ -140,8 +143,23 @@ class FalMedia(BaseTool):
         default = CONTRACTS[endpoint]["input_schema"]["properties"].get("duration", {}).get("default", 5)
         return float(native.get("duration") or inputs.get("duration") or default)
 
+    def uses_local_gpu(self, inputs):
+        """Whether this call is made on the local GPU gateway (tools/fal_gateway.py), and so waits
+        for a place on the GPU: a route it makes, or the resume of a job sent there."""
+        if not fal_gateway.enabled():
+            return False
+        job = inputs.get("resume_job")
+        if isinstance(job, dict) and job:
+            return job.get("gateway") == fal_gateway.GATEWAY
+        try:
+            return fal_gateway.local_route(self._route(inputs)[2]) is not None
+        except Exception:
+            return False
+
     def estimate_cost(self, inputs):
         endpoint = self._route(inputs)[2]
+        if fal_gateway.local_route(endpoint):
+            return 0.0  # made on the local GPU gateway
         rate = self.unit_prices.get(endpoint)
         if rate is None:
             # No fabricated per-image/per-second rates. Callers must obtain a quote.
@@ -303,16 +321,20 @@ class FalMedia(BaseTool):
             headers = {"Authorization": f"Key {key}"}
             if not job:
                 model, operation, endpoint, payload = self.build_request(inputs)
-                submitted = request_json(
-                    "POST",
-                    f"https://queue.fal.run/{endpoint}",
-                    headers=headers,
-                    json=payload,
-                )
-                job = {
-                    k: submitted[k]
-                    for k in ("request_id", "status_url", "response_url")
-                }
+                if fal_gateway.local_route(endpoint):
+                    # Local GPU mode: the gateway makes it, at its own route and in its own fields.
+                    job = fal_gateway.submit(endpoint, payload)
+                else:
+                    submitted = request_json(
+                        "POST",
+                        f"https://queue.fal.run/{endpoint}",
+                        headers=headers,
+                        json=payload,
+                    )
+                    job = {
+                        k: submitted[k]
+                        for k in ("request_id", "status_url", "response_url")
+                    }
                 job.update(
                     model=model, operation=operation, endpoint=endpoint, tool=self.name
                 )
@@ -321,16 +343,24 @@ class FalMedia(BaseTool):
                 job.get("model"), {}
             ).get(job.get("operation")) != job.get("endpoint"):
                 raise ValueError("Resume job belongs to a different tool or endpoint")
-            for field in ("status_url", "response_url"):
-                parsed = urlparse(job[field])
-                if parsed.scheme != "https" or parsed.netloc != "queue.fal.run":
-                    raise ValueError("Invalid fal job URL")
-            poll(
-                lambda: request_json("GET", job["status_url"], headers=headers),
-                timeout=float(inputs.get("poll_timeout", 600)),
-                interval=float(inputs.get("poll_interval", 2)),
-            )
-            result = request_json("GET", job["response_url"], headers=headers)
+            local = job.get("gateway") == fal_gateway.GATEWAY
+            if local:
+                # Followed at the gateway for as long as one generation may take there; the
+                # director's poll_timeout is fal's and does not shorten it.
+                result = fal_gateway.wait_for(
+                    job, interval=float(inputs.get("poll_interval") or fal_gateway.POLL_SECONDS)
+                )
+            else:
+                for field in ("status_url", "response_url"):
+                    parsed = urlparse(job[field])
+                    if parsed.scheme != "https" or parsed.netloc != "queue.fal.run":
+                        raise ValueError("Invalid fal job URL")
+                poll(
+                    lambda: request_json("GET", job["status_url"], headers=headers),
+                    timeout=float(inputs.get("poll_timeout", 600)),
+                    interval=float(inputs.get("poll_interval", 2)),
+                )
+                result = request_json("GET", job["response_url"], headers=headers)
             values = result.get("images") or (
                 [result["video"]]
                 if result.get("video")
@@ -355,21 +385,27 @@ class FalMedia(BaseTool):
                 )
                 for i, v in enumerate(values)
             ]
-            cost = self._output_cost(job["endpoint"], outputs[0], inputs)
+            cost = 0.0 if local else self._output_cost(job["endpoint"], outputs[0], inputs)
+            data = {
+                "provider": self.provider,
+                "hosting_provider": "fal.ai",
+                "model": job["model"],
+                "operation": job["operation"],
+                "output": outputs[0],
+                "outputs": outputs,
+                "resume_job": job,
+                "request_ids": [job["request_id"]] if job.get("request_id") else [],
+                "cost_status": "priced" if cost is not None else "unquoted",
+                "provider_result": result,
+            }
+            if local:
+                # Free, and its id is the gateway's, not fal's to bill.
+                data.update(provider=fal_gateway.PROVIDER, hosting_provider=fal_gateway.PROVIDER,
+                            gateway=fal_gateway.describe(), cost_status="free", request_ids=[],
+                            local_request_ids=[job["request_id"]] if job.get("request_id") else [])
             return ToolResult(
                 success=True,
-                data={
-                    "provider": self.provider,
-                    "hosting_provider": "fal.ai",
-                    "model": job["model"],
-                    "operation": job["operation"],
-                    "output": outputs[0],
-                    "outputs": outputs,
-                    "resume_job": job,
-                    "request_ids": [job["request_id"]] if job.get("request_id") else [],
-                    "cost_status": "priced" if cost is not None else "unquoted",
-                    "provider_result": result,
-                },
+                data=data,
                 artifacts=outputs,
                 cost_usd=cost,
                 model=job["model"],

@@ -17,6 +17,14 @@ def request_json(method, url, *, headers=None, **kwargs):
     return response.json()
 
 
+def _from_local_gateway(url: str) -> bool:
+    """A file of the local GPU gateway, which serves plain HTTP (tools/fal_gateway.py): exactly its
+    address, and only while local mode is on."""
+    from tools import fal_gateway
+
+    return fal_gateway.is_gateway_link(url)
+
+
 def download(url: str, path: Path) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     if url.startswith("data:"):
@@ -25,7 +33,8 @@ def download(url: str, path: Path) -> str:
             raise ValueError("Only base64 media data URIs are supported")
         content = base64.b64decode(body, validate=True)
     else:
-        if urlparse(url).scheme != "https":
+        scheme = urlparse(url).scheme
+        if scheme != "https" and not (scheme == "http" and _from_local_gateway(url)):
             raise ValueError("Media output must be an HTTPS URL or base64 data URI")
         response = requests.get(url, timeout=120)
         response.raise_for_status()

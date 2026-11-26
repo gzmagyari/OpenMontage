@@ -1,5 +1,9 @@
-"""fal's post-trained H3 Max and H3 Max Turbo; deliberately distinct from MiniMax H3."""
+"""fal's post-trained H3 Max and H3 Max Turbo; deliberately distinct from MiniMax H3.
 
+In local GPU mode (OPENMONTAGE_LOCAL_FAL_URL) these clips are made on our own GPU instead, by the
+open MiniMax H3 behind a fal-compatible gateway, free (tools/fal_gateway.py)."""
+
+from tools import fal_gateway
 from tools.fal_media import FalMedia
 
 
@@ -63,6 +67,8 @@ class H3MaxVideo(FalMedia):
 
         inputs = with_job_tier(inputs)
         endpoint = self._route(inputs)[2]
+        if fal_gateway.local_route(endpoint):
+            return 0.0  # made on the local GPU gateway (tools/fal_gateway.py)
         rate = self._billed_rate(endpoint, inputs)
         if rate is None:
             return super().estimate_cost(inputs)  # keeps the quote-required refusal
