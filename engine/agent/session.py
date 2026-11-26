@@ -138,8 +138,28 @@ def anthropic_credential(repo_root: Path) -> tuple[str, str]:
     return "ANTHROPIC_API_KEY", anthropic_api_key(repo_root)
 
 
+# How long a director may wait on one command: 20 minutes by default, 30 at most. A deployment whose
+# provider calls are slow sets both with AGENT_BASH_TIMEOUT_MINUTES, as local GPU mode does, where a
+# chapter's burst runs one generation at a time (tools/fal_gateway.py).
+BASH_TIMEOUT_ENV = "AGENT_BASH_TIMEOUT_MINUTES"
+
+
+def bash_limits_ms() -> tuple[int, int]:
+    """The director's default and longest command, in milliseconds."""
+    raw = (os.environ.get(BASH_TIMEOUT_ENV) or "").strip()
+    try:
+        minutes = float(raw) if raw else 0.0
+    except ValueError:
+        minutes = 0.0
+    if minutes > 0:
+        limit = int(minutes * 60 * 1000)
+        return limit, limit
+    return 20 * 60 * 1000, 30 * 60 * 1000
+
+
 def cli_switches() -> dict[str, str]:
     """The CLI behaviour every job needs, boxed or not."""
+    default_ms, longest_ms = bash_limits_ms()
     return {
         # Unattended runs ride out transient 429/529s instead of failing the turn.
         "CLAUDE_CODE_RETRY_WATCHDOG": "1",
@@ -147,8 +167,8 @@ def cli_switches() -> dict[str, str]:
         "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
         # A slow provider call waits in the foreground. Past the stock 120 s the CLI would move the
         # command to the background, and the agent would end its turn to wait for it.
-        "BASH_DEFAULT_TIMEOUT_MS": str(20 * 60 * 1000),
-        "BASH_MAX_TIMEOUT_MS": str(30 * 60 * 1000),
+        "BASH_DEFAULT_TIMEOUT_MS": str(default_ms),
+        "BASH_MAX_TIMEOUT_MS": str(longest_ms),
         "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     }
 

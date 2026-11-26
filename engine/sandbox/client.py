@@ -12,20 +12,29 @@ import socket
 from typing import Any
 
 DESK_ENV = "OPENMONTAGE_TOOL_DESK"
-# A paid call may wait on a provider for a long time (the Bash limit is 30 minutes).
+# A paid call may wait on a provider as long as the director's longest command (the box's
+# BASH_MAX_TIMEOUT_MS, 30 minutes unless the deployment sets more), and the box five minutes more.
 _TIMEOUT_SECONDS = 35 * 60
+
+
+def _timeout_seconds() -> float:
+    try:
+        longest = float(os.environ.get("BASH_MAX_TIMEOUT_MS") or 0) / 1000.0
+    except ValueError:
+        longest = 0.0
+    return max(_TIMEOUT_SECONDS, longest + 5 * 60)
 
 
 def desk_socket() -> str | None:
     return os.environ.get(DESK_ENV) or None
 
 
-def request(payload: dict[str, Any], *, timeout: float = _TIMEOUT_SECONDS) -> dict[str, Any]:
+def request(payload: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
     path = desk_socket()
     if not path:
         raise RuntimeError("not inside an agent box")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(timeout)
+        sock.settimeout(_timeout_seconds() if timeout is None else timeout)
         sock.connect(path)
         sock.sendall(json.dumps(payload, default=str).encode("utf-8") + b"\n")
         sock.shutdown(socket.SHUT_WR)

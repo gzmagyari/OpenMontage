@@ -40,6 +40,13 @@ def _build(settings: Settings, runners: dict | None, services: Any) -> FastAPI:
             log.warning("OPENMONTAGE_API_TOKEN is not set: the API accepts unauthenticated requests")
         store = JobStore(settings.jobs_dir)
         limits = Limits(settings)
+        # Local GPU mode (tools/fal_gateway.py) says what it found; never fatal, silent when off.
+        import asyncio
+
+        from tools import fal_gateway
+
+        for level, message in await asyncio.to_thread(fal_gateway.startup_report, settings):
+            getattr(log, level, log.info)(message)
         engine_services = services
         job_runners = runners
         if job_runners is None:

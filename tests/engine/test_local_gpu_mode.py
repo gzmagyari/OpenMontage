@@ -232,6 +232,32 @@ def test_the_tool_api_puts_a_local_call_in_the_same_gpu_line(local, tmp_path, mo
         assert taken == expected
 
 
+def test_the_directors_command_limit_is_todays_unless_the_deployment_sets_it(monkeypatch):
+    from engine.agent.session import cli_switches
+
+    assert (cli_switches()["BASH_DEFAULT_TIMEOUT_MS"], cli_switches()["BASH_MAX_TIMEOUT_MS"]) == (
+        str(20 * 60 * 1000), str(30 * 60 * 1000))
+    monkeypatch.setenv("AGENT_BASH_TIMEOUT_MINUTES", "240")
+    assert (cli_switches()["BASH_DEFAULT_TIMEOUT_MS"], cli_switches()["BASH_MAX_TIMEOUT_MS"]) == (
+        str(240 * 60 * 1000), str(240 * 60 * 1000))
+    for nonsense in ("soon", "0", "-5"):
+        monkeypatch.setenv("AGENT_BASH_TIMEOUT_MINUTES", nonsense)
+        assert cli_switches()["BASH_MAX_TIMEOUT_MS"] == str(30 * 60 * 1000)
+
+
+def test_the_box_waits_for_the_desk_as_long_as_the_directors_longest_command_and_five_minutes(monkeypatch):
+    from engine.sandbox import client
+
+    monkeypatch.delenv("BASH_MAX_TIMEOUT_MS", raising=False)
+    assert client._timeout_seconds() == 35 * 60  # today's
+    monkeypatch.setenv("BASH_MAX_TIMEOUT_MS", str(30 * 60 * 1000))
+    assert client._timeout_seconds() == 35 * 60
+    monkeypatch.setenv("BASH_MAX_TIMEOUT_MS", str(240 * 60 * 1000))
+    assert client._timeout_seconds() == 245 * 60
+    monkeypatch.setenv("BASH_MAX_TIMEOUT_MS", "nonsense")
+    assert client._timeout_seconds() == 35 * 60
+
+
 def test_a_jobs_desk_gets_a_gpu_place_only_in_local_mode(monkeypatch):
     from engine.agent import runner
 
