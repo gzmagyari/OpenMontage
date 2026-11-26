@@ -36,6 +36,12 @@ import pytest
 # Jobs here run on fake agent streams, so they need no box (engine/sandbox/). A test that is
 # about the box sets agent_sandbox itself; scripts/agent_box_check.py checks the real one.
 os.environ.setdefault("OPENMONTAGE_AGENT_SANDBOX", "off")
+# Local GPU mode (tools/fal_gateway.py) and the director's command limit are a deployment's
+# switches: run inside such a deployment, every test would see them. A test about them sets them.
+for _name in ("OPENMONTAGE_LOCAL_FAL_URL", "OPENMONTAGE_LOCAL_FAL_KEY", "OPENMONTAGE_LOCAL_FAL_MODE",
+              "OPENMONTAGE_LOCAL_FAL_SLOTS", "OPENMONTAGE_LOCAL_FAL_WAIT_MINUTES",
+              "AGENT_BASH_TIMEOUT_MINUTES"):
+    os.environ.pop(_name, None)
 
 _ALLOW_ENV_FLAG = "OPENMONTAGE_ALLOW_NETWORK"
 
