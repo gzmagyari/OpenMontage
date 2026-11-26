@@ -14,6 +14,8 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import AsyncIterator, Callable, Optional
 
+from tools import fal_gateway
+
 PositionCallback = Callable[[Optional[int]], None]
 
 
@@ -94,6 +96,9 @@ class Limits:
             "tool": FifoLimiter("tool", max(1, settings.max_active_jobs)),
             "agent": FifoLimiter("agent", max(1, getattr(settings, "agent_concurrency",
                                                          settings.max_active_jobs))),
+            # Local GPU mode (tools/fal_gateway.py): generations on our own GPU at once, whatever
+            # job they are for. Unused while local mode is off.
+            "local_gpu": FifoLimiter("local_gpu", fal_gateway.slots()),
         }
 
     def get(self, name: str) -> FifoLimiter:

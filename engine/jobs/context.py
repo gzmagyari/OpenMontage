@@ -48,6 +48,10 @@ class JobContext:
         self.limits = limits
         self.settings = settings
         self.services = services  # shared engine services (asr pool, fal client, ...)
+        # place_in_line: the places of this job's calls waiting in one line at the same time, by
+        # line, and the progress note from before the first of them began to wait.
+        self._line_places: dict[str, dict[object, int]] = {}
+        self._line_note_before: dict[str, str | None] = {}
 
     # -- locations -------------------------------------------------------------
     @property
@@ -107,6 +111,42 @@ class JobContext:
 
         async with self.limits.get(name).acquire(on_position):
             yield
+
+    @asynccontextmanager
+    async def place_in_line(self, name: str, label: str) -> AsyncIterator[None]:
+        """Wait (FIFO) for a slot of a limited resource that several of this job's calls may wait
+        for at the same time, as a burst of takes waits for the local GPU. One progress note covers
+        them all, with the best place among them, and the note from before comes back once none of
+        them waits any more."""
+        token = object()
+        places = self._line_places.setdefault(name, {})
+        prefix = f"waiting for {label} slot"
+
+        def show() -> None:
+            if places:
+                if name not in self._line_note_before:
+                    self._line_note_before[name] = self.job.stage_detail
+                waiting = len(places)
+                note = f"{prefix} (#{min(places.values())} in line"
+                self.set_detail(note + (f", {waiting} calls of this video waiting)" if waiting > 1 else ")"))
+            elif name in self._line_note_before:
+                before = self._line_note_before.pop(name)
+                if (self.job.stage_detail or "").startswith(prefix):
+                    self.set_detail(before)
+
+        def on_position(position: int | None) -> None:
+            if position:
+                places[token] = position
+            else:
+                places.pop(token, None)
+            show()
+
+        try:
+            async with self.limits.get(name).acquire(on_position):
+                yield
+        finally:
+            if places.pop(token, None) is not None:
+                show()
 
     # -- money -------------------------------------------------------------------
     @property

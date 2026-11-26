@@ -31,6 +31,7 @@ from typing import Any
 
 from engine.sandbox.netcheck import AddressRefused, check_public_urls
 from lib import job_ledger
+from tools import fal_gateway
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +46,8 @@ REALISM_IMAGE_CALLS_AT_ONCE = 5
 
 _registry_lock = threading.Lock()
 _registry: Any = None
+# What a call that waited for the local GPU gets when its video stopped first: it never ran.
+_DROPPED = object()
 
 
 def _tool_registry() -> Any:
@@ -79,7 +82,8 @@ def _shared(result: dict[str, Any]) -> dict[str, Any]:
 class ToolDesk:
     def __init__(self, *, socket_path: Path, ledger_dir: Path, project_dir: Path, shared_tmp: Path,
                  specs_dir: Path, provider_env: dict[str, str], log_path: Path,
-                 timeout_seconds: float = 30 * 60, ro_paths: list[str] | None = None):
+                 timeout_seconds: float = 30 * 60, ro_paths: list[str] | None = None,
+                 gpu_place: Any = None):
         self.socket_path = Path(socket_path)
         self.ledger_dir = Path(ledger_dir)
         self.project_dir = Path(project_dir)
@@ -96,6 +100,11 @@ class ToolDesk:
         self._server: asyncio.AbstractServer | None = None
         self._running: set[asyncio.subprocess.Process] = set()
         self._local_calls: dict[str, job_ledger.ToolCall] = {}
+        # Local GPU mode (tools/fal_gateway.py): ``gpu_place()`` is an async context that holds a
+        # place in the engine-wide GPU line, shared by every job; None when local mode is off.
+        self._gpu_place = gpu_place
+        self._gpu_waiting: set[asyncio.Task] = set()
+        self._closing = False
 
     async def start(self) -> None:
         self.specs_dir.mkdir(parents=True, exist_ok=True)
@@ -104,6 +113,11 @@ class ToolDesk:
         os.chmod(self.socket_path, 0o600)
 
     async def close(self) -> None:
+        # Calls still waiting for the local GPU are dropped: none may run after its video stopped
+        # (the server's close does not wait for its handlers, so they would).
+        self._closing = True
+        for task in list(self._gpu_waiting):
+            task.cancel()
         if self._server is not None:
             self._server.close()
             await self._server.wait_closed()
@@ -205,7 +219,12 @@ class ToolDesk:
         if call.denied:
             return _failed(call.denied)
         self.calls += 1
-        if self.realism_gated(name, inputs):
+        if self._gpu_place is not None and fal_gateway.uses_local_gpu(tool, inputs):
+            result = await self._on_the_gpu(tool, inputs, cwd)
+            if result is _DROPPED:
+                job_ledger.finish_call(self.ledger_dir, call, cost_usd=0.0, success=False)
+                return _failed(f"{name} was not run: the video stopped while it waited for the local GPU")
+        elif self.realism_gated(name, inputs):
             async with self._realism_gate:
                 result = await self._in_provider_box(tool, inputs, cwd)
         else:
@@ -221,6 +240,29 @@ class ToolDesk:
                                request_ids=data.get("request_ids") if isinstance(data, dict) else None,
                                note=data.get("operator_note") if isinstance(data, dict) else None)
         return result
+
+    async def _on_the_gpu(self, tool: Any, inputs: dict[str, Any], cwd: str) -> Any:
+        """Run a call made on the local GPU gateway once it has a place on the GPU. The line is the
+        whole engine's, so one generation runs at a time whatever job it is for. The wait never
+        counts against the call's own limit: from its place on, it has one generation's wait and
+        ten minutes more. Dropped (``_DROPPED``) when the desk closes while it still waits."""
+        task = asyncio.current_task()
+        self._gpu_waiting.add(task)
+        try:
+            async with self._gpu_place():
+                self._gpu_waiting.discard(task)
+                if self._closing:
+                    return _DROPPED
+                return await self._in_provider_box(tool, inputs, cwd, timeout=fal_gateway.wait_seconds() + 600)
+        except asyncio.CancelledError:
+            if task not in self._gpu_waiting:
+                raise  # stopped while it ran: as any running call
+            uncancel = getattr(task, "uncancel", None)
+            if uncancel is not None:
+                uncancel()
+            return _DROPPED
+        finally:
+            self._gpu_waiting.discard(task)
 
     def realism_gated(self, name: str, inputs: dict[str, Any]) -> bool:
         """Whether this call carries the realism pass, and so waits for one of the job's places."""
@@ -275,7 +317,9 @@ class ToolDesk:
                 continue
         return str(REPO_ROOT)
 
-    async def _in_provider_box(self, tool: Any, inputs: dict[str, Any], cwd: str) -> dict[str, Any] | None:
+    async def _in_provider_box(self, tool: Any, inputs: dict[str, Any], cwd: str,
+                               timeout: float | None = None) -> dict[str, Any] | None:
+        limit = self.timeout_seconds if timeout is None else timeout
         call_id = uuid.uuid4().hex
         spec_path = self.specs_dir / f"{call_id}.json"
         spec = {
@@ -298,7 +342,7 @@ class ToolDesk:
                     env=self.provider_env, cwd=str(REPO_ROOT))
                 self._running.add(process)
                 try:
-                    out, _ = await asyncio.wait_for(process.communicate(payload), timeout=self.timeout_seconds)
+                    out, _ = await asyncio.wait_for(process.communicate(payload), timeout=limit)
                 except asyncio.TimeoutError:
                     process.kill()
                     await process.wait()

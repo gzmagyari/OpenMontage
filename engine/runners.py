@@ -94,7 +94,14 @@ async def run_tool(ctx: JobContext) -> dict[str, Any]:
     inputs = _resolve_tool_inputs(ctx, tool, req.get("inputs") or {})
     ctx.set_stage("running", f"running {name}", progress=10)
     async with ctx.resource("tool", f"tool {name}"):
-        result = await asyncio.to_thread(tool.execute, inputs)
+        from tools import fal_gateway
+
+        if fal_gateway.uses_local_gpu(tool, inputs):
+            # Local GPU mode: a call made there waits for the GPU in the engine's one line.
+            async with ctx.place_in_line("local_gpu", "the local GPU"):
+                result = await asyncio.to_thread(tool.execute, inputs)
+        else:
+            result = await asyncio.to_thread(tool.execute, inputs)
     if not result.success:
         raise JobFailed("tool_failed", (result.error or f"{name} failed")[:2000])
     if result.cost_usd:

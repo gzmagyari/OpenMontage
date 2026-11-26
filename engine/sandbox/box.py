@@ -97,7 +97,7 @@ def provider_env(environ: dict[str, str] | os._Environ, shared_tmp: str = "/tmp"
 class AgentBox:
     def __init__(self, *, agent_dir: Path, project_dir: Path, model: str, claude_cap_usd: float,
                  cli_switches: dict[str, str], api_key: str, warn: Callable[[str], None] | None = None,
-                 gateway_transport=None, llm_upstream: str | None = None):
+                 gateway_transport=None, llm_upstream: str | None = None, gpu_place=None):
         self.agent_dir = Path(agent_dir)
         self.project_dir = Path(project_dir)
         self.box_dir = self.agent_dir / "box"
@@ -113,6 +113,8 @@ class AgentBox:
         self._warn = warn or (lambda _message: None)
         self._token = secrets.token_urlsafe(32)
         self._gateway_transport = gateway_transport  # checks only (scripts/agent_box_check.py)
+        # Local GPU mode: the job's way to a place on the GPU, for the desk (engine/sandbox/desk.py).
+        self._gpu_place = gpu_place
         self.gateway: ClaudeGateway | None = None
         self.web: WebProxy | None = None
         self.desk: ToolDesk | None = None
@@ -161,6 +163,11 @@ class AgentBox:
         # for the final draw (tools/video/cloud_render.py) before it draws on this machine.
         if os.environ.get("KIT_RENDER") == "cloud":
             env["KIT_RENDER"] = "cloud"
+        # Local GPU mode's settings (not its key), so that what the box quotes is what the desk
+        # quotes (tools/fal_gateway.py). The desk alone talks to the gateway.
+        from tools import fal_gateway
+
+        env.update(fal_gateway.box_settings())
         # Tools check that their provider is configured; the desk holds the real values.
         for name in secret_names(os.environ):
             env[name] = "held-by-the-desk"
@@ -199,7 +206,8 @@ class AgentBox:
         self.web = WebProxy(socket_path=self.sockets / "web.sock", log_path=self.agent_dir / "web.log")
         self.desk = ToolDesk(socket_path=self.sockets / "desk.sock", ledger_dir=self.agent_dir,
                              project_dir=self.project_dir, shared_tmp=self.tmp, specs_dir=self.box_dir / "calls",
-                             provider_env=self._provider_env(), log_path=self.agent_dir / "desk.log")
+                             provider_env=self._provider_env(), log_path=self.agent_dir / "desk.log",
+                             gpu_place=self._gpu_place)
         try:
             await self.gateway.start()
             await self.web.start()

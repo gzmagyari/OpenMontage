@@ -147,6 +147,16 @@ def _repo_root() -> Path:
     return Path(REPO_ROOT)
 
 
+def _gpu_place(ctx: JobContext):
+    """The job's way to a place on the local GPU (tools/fal_gateway.py), for its desk: one line for
+    the whole engine. None while local mode is off."""
+    from tools import fal_gateway
+
+    if not fal_gateway.enabled():
+        return None
+    return lambda: ctx.place_in_line("local_gpu", "the local GPU")
+
+
 # -- what is posted with the video ---------------------------------------------------
 def _plain(value: Any, limit: int) -> str:
     """One line of text: no control characters, single spaces, cut at a word within the limit."""
@@ -679,7 +689,7 @@ async def _run_agent_job(ctx: JobContext, *, prompt: str, project_dir: Path,
                         cli_switches=switches, llm_upstream=llm_upstream,
                         api_key=(getattr(settings, "agent_llm_upstream_key", None)
                                  if llm_upstream else anthropic_credential(_repo_root())[1]),
-                        warn=ctx.warn))
+                        warn=ctx.warn, gpu_place=_gpu_place(ctx)))
                 except SandboxUnavailable as exc:
                     raise JobFailed("agent_unavailable", f"The agent's box could not start: {exc}")
                 except AgentUnavailable as exc:
