@@ -16,6 +16,10 @@ Four modes:
   any paid call (a silent track would otherwise produce a dead-mouthed video).
 - lip-sync fix: pass ``video_path``/``video_url`` instead of an image to re-sync
   the lips of ANY existing speech video to the audio (one pass + re-mux).
+
+In local GPU mode (``OPENMONTAGE_LOCAL_FAL_URL``, tools/fal_gateway.py) the native takes are made
+on our own GPU instead, free, with their inputs sent inline; the composite and the lip fix, whose
+lip-sync pass only fal has, are refused there before anything is spent.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from tools import fal_gateway
 from tools.media_inputs import model_ready_image
 from tools.provider_pricing import PriceQuoteRequired
 
@@ -154,21 +159,26 @@ class FalAvatar(BaseTool):
     _PLATE_TAIL_SECONDS = 0.1
 
     @classmethod
-    def _clip_frames(cls, asked_seconds: float) -> int:
-        """Frames of the clip H3 Max returns when asked for this many seconds."""
+    def _clip_frames(cls, asked_seconds: float, local: bool = False) -> int:
+        """Frames of the clip H3 Max returns when asked for this many seconds; ``local``: the clip the
+        local GPU gateway makes (tools/fal_gateway.py), which differs at 6 s and starts at 5."""
+        if local:
+            return fal_gateway.clip_frames(asked_seconds)
         frames = cls._CLIP_FIRST_FRAMES
         while frames < float(asked_seconds) * cls._CLIP_FPS - 1e-6:
             frames += cls._CLIP_STEP_FRAMES
         return frames
 
     @classmethod
-    def _plate_seconds(cls, audio_seconds: float) -> int:
+    def _plate_seconds(cls, audio_seconds: float, local: bool = False) -> int:
         """The plate length asked of fal for a line: the fewest whole seconds, between 2 and 15,
         whose clip holds the line and its tail. It is also what fal bills: the length asked
-        for, not the line's and not the returned clip's."""
+        for, not the line's and not the returned clip's. ``local``: the same on the local GPU
+        gateway, by its own clips, from 5 seconds up."""
         need = (float(audio_seconds) + cls._PLATE_TAIL_SECONDS) * cls._CLIP_FPS
-        for seconds in range(2, 15):
-            if cls._clip_frames(seconds) >= need - 1e-6:
+        lengths = range(fal_gateway.MIN_SECONDS, fal_gateway.MAX_SECONDS) if local else range(2, 15)
+        for seconds in lengths:
+            if cls._clip_frames(seconds, local) >= need - 1e-6:
                 return seconds
         return 15
 
@@ -275,6 +285,34 @@ class FalAvatar(BaseTool):
 
     def get_status(self) -> ToolStatus:
         return ToolStatus.AVAILABLE if self._get_api_key() else ToolStatus.UNAVAILABLE
+
+    # -- local GPU mode (tools/fal_gateway.py) ---------------------------------------------
+    def uses_local_gpu(self, inputs: dict[str, Any]) -> bool:
+        """Whether this call is made on the local GPU gateway, and so waits for a place on the GPU:
+        a native take, or the resume of one that was sent there."""
+        if not fal_gateway.enabled():
+            return False
+        job = inputs.get("resume_job")
+        if isinstance(job, dict) and job:
+            return job.get("gateway") == fal_gateway.GATEWAY
+        if inputs.get("video_url") or inputs.get("video_path"):
+            return False
+        model = inputs.get("model") or self.NATIVE
+        return model in self._PLATES and fal_gateway.local_route(self._plate(model)[0]) is not None
+
+    def _local_refusal(self, inputs: dict[str, Any]) -> str | None:
+        """In local GPU mode the lip-sync pass has no local route: the composite and the lip fix are
+        refused before anything is spent, so a test run never buys H3 from fal."""
+        if not fal_gateway.enabled():
+            return None
+        if inputs.get("video_url") or inputs.get("video_path"):
+            what = "The lip fix of an existing video"
+        elif (inputs.get("model") or self.NATIVE) == self.COMPOSITE:
+            what = f"The {self.COMPOSITE} take (an H3 Max plate and a lip-sync pass)"
+        else:
+            return None
+        return (f"{what} is not available on the local GPU: only fal has its lip-sync pass. "
+                f"Make the standard take instead (model {self.NATIVE}).")
 
     # -- audio handling (local analysis keeps silent tracks from reaching a paid call) -----
     @staticmethod
@@ -390,6 +428,8 @@ class FalAvatar(BaseTool):
         local = Path(job["audio_local"]) if job.get("audio_local") else None
         if local is not None and local.is_file():
             return local
+        if not job.get("audio_url"):  # a take made on the local GPU uploads nothing
+            raise FileNotFoundError("the line's audio file is no longer there; make the take again")
         local = work / f".{stem}.audio"
         blob = requests.get(job["audio_url"], timeout=300)
         blob.raise_for_status()
@@ -420,6 +460,8 @@ class FalAvatar(BaseTool):
         from tools.job_options import with_job_tier
 
         inputs = with_job_tier(inputs)
+        if self.uses_local_gpu(inputs):
+            return 0.0  # made on the local GPU gateway (tools/fal_gateway.py)
         seconds = self._audio_seconds(inputs)
         if seconds is None:
             audio_path = inputs.get("audio_path")
@@ -474,6 +516,11 @@ class FalAvatar(BaseTool):
         """Submit one fal queue request; stores its status/response URLs on ``job``."""
         import requests
 
+        if job.get("gateway") == fal_gateway.GATEWAY:
+            # On the local GPU gateway: its own route and fields. Its ids are not fal's to bill.
+            job.update(fal_gateway.submit(endpoint, payload))
+            job.setdefault("local_request_ids", []).append(job["request_id"])
+            return
         headers = {"Authorization": f"Key {api_key}", "Content-Type": "application/json"}
         response = requests.post(f"https://queue.fal.run/{endpoint}", headers=headers,
                                  json=payload, timeout=30)
@@ -489,6 +536,8 @@ class FalAvatar(BaseTool):
         import requests
         from urllib.parse import urlparse
 
+        if job.get("gateway") == fal_gateway.GATEWAY:
+            return fal_gateway.wait_for(job, interval=self._POLL_INTERVAL_SECONDS)
         headers = {"Authorization": f"Key {api_key}", "Content-Type": "application/json"}
         for field in ("status_url", "response_url"):
             url = urlparse(job[field])
@@ -529,6 +578,9 @@ class FalAvatar(BaseTool):
 
         if not (inputs.get("audio_url") or inputs.get("audio_path")):
             return ToolResult(success=False, error="audio_url or audio_path is required")
+        refusal = self._local_refusal(inputs)
+        if refusal:
+            return ToolResult(success=False, error=refusal)
         if inputs.get("video_url") or inputs.get("video_path"):
             return self._run_chain(inputs, api_key)  # lip-sync fix mode
         if not (inputs.get("image_url") or inputs.get("image_path")):
@@ -704,7 +756,6 @@ class FalAvatar(BaseTool):
                     raise ValueError("cannot determine the audio duration")
                 if not (inputs.get("video_url") or inputs.get("video_path")) and audio_seconds > 14.5:
                     raise ValueError(f"audio is {audio_seconds:.1f}s; the acting plate caps at 15s - split the take")
-                audio_url = self._upload(audio_local, api_key)
                 asked_model = inputs.get("model") or self.NATIVE
                 if inputs.get("video_url") or inputs.get("video_path"):
                     mode = "sync"
@@ -712,36 +763,53 @@ class FalAvatar(BaseTool):
                     mode = "native"  # the plate alone: trimmed to the line, verbatim voice muxed
                 else:
                     mode = "composite"
+                # A native take on the local GPU gateway sends its inputs inline: nothing is
+                # uploaded, and the line stays the local file.
+                on_gateway = mode == "native" and fal_gateway.local_route(self._plate(asked_model)[0]) is not None
+                audio_url = None if on_gateway else self._upload(audio_local, api_key)
                 job = {
                     "tool": self.name, "model": asked_model if mode == "native" else self.COMPOSITE,
                     "mode": mode, "stage": "start",
                     "audio_url": audio_url, "audio_local": str(audio_local),
                     "audio_seconds": round(float(audio_seconds), 3), "costs": {},
                 }
+                if on_gateway:
+                    job["gateway"] = fal_gateway.GATEWAY
 
+            local = job.get("gateway") == fal_gateway.GATEWAY
             resolution = inputs.get("resolution") or "768P"
             sync_resolution = "480P" if resolution == "480P" else "768P"
 
             # 2) acting plate conditioned on the audio (composite and native modes) ---------
             if job["mode"] in ("composite", "native") and "plate_video_url" not in job:
                 if job.get("stage") != "plate":  # fresh submit (not resuming a pending plate)
-                    duration = self._plate_seconds(job["audio_seconds"])
+                    duration = self._plate_seconds(job["audio_seconds"], local)
                     job["plate_seconds"] = duration
                     # The model acts its audio over the whole clip it returns, so it is sent the
                     # line and then silence, exactly as long as that clip (see _clip_frames).
-                    clip_seconds = self._clip_frames(duration) / self._CLIP_FPS
+                    clip_seconds = self._clip_frames(duration, local) / self._CLIP_FPS
                     padded = self._pad_audio(self._line_audio(job, work, output_path.stem),
                                              work / f".{output_path.stem}.plate.wav", clip_seconds)
                     try:
-                        job["plate_audio_url"] = self._upload(padded, api_key)
+                        # Locally the padded line travels inline and stays out of the job record:
+                        # the record is the director's to resume with, and a data URI is megabytes.
+                        plate_audio = fal_gateway.data_uri(padded) if local else self._upload(padded, api_key)
                     finally:
                         padded.unlink(missing_ok=True)
+                    if not local:
+                        job["plate_audio_url"] = plate_audio
                     job["plate_audio_seconds"] = round(clip_seconds, 3)
+                    if inputs.get("image_url"):
+                        image = inputs["image_url"]
+                    elif local:
+                        image = fal_gateway.data_uri(model_ready_image(inputs["image_path"]))
+                    else:
+                        image = self._upload(model_ready_image(inputs["image_path"]), api_key)
                     payload = {
                         "prompt": inputs.get("prompt") or "The person talks straight into the camera, natural and "
                                                           "energetic, lips following the words of the soundtrack.",
-                        "image_url": inputs.get("image_url") or self._upload(model_ready_image(inputs["image_path"]), api_key),
-                        "target_audio_url": job["plate_audio_url"],
+                        "image_url": image,
+                        "target_audio_url": plate_audio,
                         "duration": duration,
                         "resolution": resolution,
                         "prompt_expansion_mode": "disabled",
@@ -754,11 +822,12 @@ class FalAvatar(BaseTool):
                     save_job(inputs.get("job_path"), job)
                 plate_result = self._await_result(job, api_key)
                 job["plate_video_url"] = plate_result["video"]["url"]
-                # Billed for the length it was asked for, not for the line (see _plate_seconds).
+                # Billed for the length it was asked for, not for the line (see _plate_seconds);
+                # a plate made on the local GPU is free.
                 plate_secs = float(job.get("plate_seconds") or plate_result.get("duration")
-                                   or self._plate_seconds(job["audio_seconds"]))
-                job["costs"]["plate"] = round(self._plate_rate(inputs, job.get("model"))
-                                              * math.ceil(float(plate_secs)), 4)
+                                   or self._plate_seconds(job["audio_seconds"], local))
+                rate = 0.0 if local else self._plate_rate(inputs, job.get("model"))
+                job["costs"]["plate"] = round(rate * math.ceil(float(plate_secs)), 4)
                 job.pop("status_url", None)
                 job.pop("response_url", None)
                 save_job(inputs.get("job_path"), job)
@@ -812,9 +881,11 @@ class FalAvatar(BaseTool):
             if peak is not None and peak < self._MIN_AUDIO_PEAK:
                 raise ValueError("the delivered clip has no audible audio after muxing")
         except Exception as exc:
+            failed = ("local GPU take failed" if job.get("gateway") == fal_gateway.GATEWAY
+                      else "fal.ai avatar generation failed")
             return ToolResult(
                 success=False,
-                error=f"fal.ai avatar generation failed: {str(exc).replace(api_key, '[REDACTED]')}",
+                error=f"{failed}: {str(exc).replace(api_key, '[REDACTED]')}",
                 data={"resume_job": job} if job.get("stage") else {},
                 duration_seconds=round(time.time() - started, 2),
             )
@@ -841,6 +912,9 @@ class FalAvatar(BaseTool):
             "cost_status": "unquoted" if cost is None else "estimated",
             **probe,
         }
+        if job.get("gateway") == fal_gateway.GATEWAY:
+            data.update(provider=fal_gateway.PROVIDER, gateway=fal_gateway.describe(), cost_status="free",
+                        local_request_ids=[str(r) for r in job.get("local_request_ids") or [] if r])
         if job.get("plate_fit"):
             data["note"] = (f"the model returned a clip of {job.get('plate_clip_seconds')} s for audio of "
                             f"{job.get('plate_audio_seconds')} s; the take plays it {job['plate_fit']} times "
