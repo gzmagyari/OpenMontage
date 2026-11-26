@@ -67,8 +67,14 @@ def urls_in(value: Any) -> list[str]:
 
 
 async def check_public_urls(value: Any) -> None:
-    """Refuse a tool call whose inputs point at anything but the public internet."""
+    """Refuse a tool call whose inputs point at anything but the public internet. The one exception
+    is the local GPU gateway while local mode is on (tools/fal_gateway.py): exactly its address
+    (scheme, host and port), so that a take made there can be resumed and its files used."""
+    from tools import fal_gateway
+
     for url in urls_in(value):
+        if fal_gateway.is_gateway_link(url):
+            continue
         parts = urlsplit(url)
         port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
         await resolve_public(parts.hostname or "", port)
