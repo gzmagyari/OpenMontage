@@ -7,6 +7,9 @@ of fal: sent to its own routes in its own fields, booked at $0, and made one at 
 before. With the setting unset nothing here changes anything: no endpoint has a local route, and
 every check answers as it always did.
 
+Each clip is made in the shape of the job's frame: a picture is cut to the frame before it is sent,
+and a clip made without one is asked for the frame's shape (``framed``).
+
 The gateway is FalClone: the open MiniMax H3 behind fal's queue contract (submit, status, result,
 cancel), on one GPU, first in first out. fal's H3 Max and H3 Max Turbo are fal's own post-trained
 models of H3, so a local run proves the run, the director, the timing and the bill, not the picture
@@ -299,6 +302,63 @@ _SAME = ("prompt", "seed", "enable_safety_checker")
 _DROPPED = ("sync_mode",)
 _RESOLUTIONS = {"480P": "480P", "768P": "768P", "1080P": "768P"}
 
+# The frame each recipe's video is cut to (engine/agent/brief.py canvas_size): YouTube's is wide,
+# the others are vertical. Width over height, and the gateway's name for the shape.
+_FRAMES: dict[str, tuple[float, str]] = {"youtube": (16 / 9, "16:9"), "tiktok": (9 / 16, "9:16"),
+                                         "ugc-ad": (9 / 16, "9:16")}
+
+
+def frame() -> tuple[float, str] | None:
+    """The shape of the job's frame, or None when the call is not made for a known job."""
+    from tools import job_options
+
+    return _FRAMES.get(job_options.job_profile() or "")
+
+
+def framed(value: Any) -> Any:
+    """A picture for an image-to-video call, cut to the job's frame when it lies the same way.
+
+    The gateway makes an image-to-video clip in its picture's shape, the nearest of six (21:9, 16:9,
+    4:3, 1:1, 3:4, 9:16). A 3:2 picture came back 4:3 (1024x768 at 768P), and the edit then cut a
+    quarter of its height away to fill a 16:9 frame. Cut to the frame first, keeping its middle as
+    the edit would, the clip is made in the frame's own shape at the full size (1344x768 at 768P).
+    A square picture, one that lies the other way, one already in shape and anything that is not an
+    inline picture go as they are; so does one that cannot be read."""
+    shape = frame()
+    if shape is None or not isinstance(value, str) or not value.startswith("data:image/"):
+        return value
+    header, _, encoded = value.partition(",")
+    if not header.endswith(";base64"):
+        return value
+    try:
+        from io import BytesIO
+
+        from PIL import Image
+
+        with Image.open(BytesIO(base64.b64decode(encoded))) as image:
+            image.load()
+            width, height = image.size
+            want, have = shape[0], width / height
+            if width == height or (have > 1) != (want > 1) or abs(have - want) <= want * 0.01:
+                return value
+            if have > want:  # wider than the frame: the sides go
+                keep = round(height * want)
+                box = ((width - keep) // 2, 0, (width - keep) // 2 + keep, height)
+            else:  # taller than the frame: the top and the bottom go
+                keep = round(width / want)
+                box = (0, (height - keep) // 2, width, (height - keep) // 2 + keep)
+            cut = image.crop(box)
+            out = BytesIO()
+            if header == "data:image/png;base64":
+                cut.save(out, format="PNG")
+                kind = "image/png"
+            else:
+                cut.convert("RGB").save(out, format="JPEG", quality=95)
+                kind = "image/jpeg"
+    except Exception:
+        return value
+    return f"data:{kind};base64,{base64.b64encode(out.getvalue()).decode('ascii')}"
+
 
 def translate(endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
     """fal's request for one of its H3 Max routes as the gateway's request for its own route. A field
@@ -321,7 +381,7 @@ def translate(endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
         elif key == "aspect_ratio" and kind in ("text-to-video", "reference-to-video"):
             body["aspect_ratio"] = value
         elif key in ("image_url", "end_image_url") and kind == "image-to-video":
-            body[key] = _inline(value)
+            body[key] = framed(_inline(value))
         elif key == "target_audio_url" and kind == "image-to-video":
             body["reference_audio_urls"] = [_inline(value)]
         elif key in ("reference_image_urls", "reference_video_urls", "reference_audio_urls") \
@@ -332,6 +392,10 @@ def translate(endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
     if refused:
         raise GatewayError(f"the local GPU gateway cannot make {endpoint} with {', '.join(sorted(refused))}; "
                            "leave them out for a local run")
+    # A clip with no picture to take its shape from is asked for the job's frame.
+    shape = frame() if kind in ("text-to-video", "reference-to-video") else None
+    if shape is not None:
+        body.setdefault("aspect_ratio", shape[1])
     # fal's default size; the gateway's own default would be its 2K label.
     body.setdefault("resolution", "768P")
     wanted = mode()

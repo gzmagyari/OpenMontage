@@ -3,9 +3,13 @@ unset nothing changes."""
 
 from __future__ import annotations
 
+import base64
+import json
+from io import BytesIO
 from unittest.mock import MagicMock, patch
 
 import pytest
+from PIL import Image
 
 from tools import fal_gateway as gw
 
@@ -191,6 +195,93 @@ def test_a_link_to_the_gateways_own_files_is_sent_inline(local):
     assert get.call_args.args == (f"{GATEWAY}/files/outputs/a.png",)
     assert body["image_url"] == "data:video/mp4;base64,AG1wNA=="
     assert body["end_image_url"] == "https://a.example/b.png"  # a public link stays a link
+
+
+# -- the job's frame ----------------------------------------------------------------------------------
+GREEN = (0, 160, 0)
+
+
+def _picture(width, height, *, first=0, last=0, wide_bands=True, fmt="PNG"):
+    """An inline picture, green, with a red band of ``first`` rows (or columns) at its start and a
+    blue one of ``last`` at its end: exactly what a cut to the frame should take away."""
+    image = Image.new("RGB", (width, height), GREEN)
+    if wide_bands:  # along the top and the bottom
+        image.paste((255, 0, 0), (0, 0, width, first))
+        image.paste((0, 0, 255), (0, height - last, width, height))
+    else:  # along the sides
+        image.paste((255, 0, 0), (0, 0, first, height))
+        image.paste((0, 0, 255), (width - last, 0, width, height))
+    out = BytesIO()
+    image.save(out, format=fmt)
+    return f"data:image/{fmt.lower()};base64,{base64.b64encode(out.getvalue()).decode('ascii')}"
+
+
+def _opened(uri):
+    header, _, encoded = uri.partition(",")
+    image = Image.open(BytesIO(base64.b64decode(encoded)))
+    image.load()
+    return header, image
+
+
+@pytest.fixture()
+def job(tmp_path, monkeypatch):
+    """A job of the given recipe, as a take or clip call in its box sees it."""
+    def make(profile):
+        (tmp_path / ".job.json").write_text(json.dumps({"profile": profile, "resolution": "768p"}),
+                                            encoding="utf-8")
+        monkeypatch.setenv("OPENMONTAGE_PROJECT_DIR", str(tmp_path))
+    return make
+
+
+def test_a_wide_jobs_picture_is_cut_to_its_16_9_frame_before_it_is_sent(local, job):
+    """A 3:2 picture came back 4:3 and lost a quarter of its height in the edit. Cut to the frame
+    first, keeping its middle, the gateway makes the clip in the frame's own shape."""
+    job("youtube")
+    body = gw.translate(TURBO_I2V, {"prompt": "x", "image_url": _picture(300, 200, first=15, last=16),
+                                    "end_image_url": _picture(300, 200, first=15, last=16, fmt="JPEG")})
+    header, image = _opened(body["image_url"])
+    assert header == "data:image/png;base64" and image.size == (300, 169)
+    assert image.getcolors() == [(300 * 169, GREEN)]  # exactly the bands went
+    header, image = _opened(body["end_image_url"])
+    assert header == "data:image/jpeg;base64" and image.size == (300, 169)
+
+
+def test_a_vertical_jobs_picture_is_cut_to_its_9_16_frame(local, job):
+    job("tiktok")
+    body = gw.translate(TURBO_I2V, {"prompt": "x", "image_url": _picture(200, 300, first=15, last=16,
+                                                                         wide_bands=False)})
+    header, image = _opened(body["image_url"])
+    assert image.size == (169, 300) and image.getcolors() == [(169 * 300, GREEN)]
+
+
+@pytest.mark.parametrize("profile,value", [
+    ("youtube", _picture(200, 200)),                        # square
+    ("youtube", _picture(200, 300)),                        # lies the other way
+    ("youtube", _picture(320, 180)),                        # already the frame's shape
+    ("ugc-ad", _picture(300, 200)),                         # lies the other way for a vertical frame
+    ("youtube", "https://a.example/b.png"),                 # not inline: the gateway reads it as before
+    ("youtube", "data:image/png;base64,AAA"),               # cannot be read
+    (None, _picture(300, 200)),                             # no job: today's behaviour
+])
+def test_a_picture_that_is_not_cut_goes_exactly_as_it_was(local, job, monkeypatch, tmp_path, profile, value):
+    if profile:
+        job(profile)
+    else:
+        monkeypatch.delenv("OPENMONTAGE_PROJECT_DIR", raising=False)
+        monkeypatch.chdir(tmp_path)
+    assert gw.translate(TURBO_I2V, {"prompt": "x", "image_url": value})["image_url"] == value
+
+
+def test_a_clip_without_a_picture_is_asked_for_the_jobs_frame(local, job):
+    job("youtube")
+    t2v = "minimax/h3-max-turbo/text-to-video"
+    assert gw.translate(t2v, {"prompt": "x"})["aspect_ratio"] == "16:9"
+    assert gw.translate(t2v, {"prompt": "x", "aspect_ratio": "1:1"})["aspect_ratio"] == "1:1"  # asked: kept
+    ref = gw.translate("minimax/h3-max/reference-to-video", {"prompt": "x", "reference_image_urls": []})
+    assert ref["aspect_ratio"] == "16:9"
+    assert "aspect_ratio" not in gw.translate(TURBO_I2V, {"prompt": "x"})  # its picture gives the shape
+    job("ugc-ad")
+    assert gw.translate(t2v, {"prompt": "x"})["aspect_ratio"] == "9:16"
 
 
 def test_submit_sends_the_translated_request_and_keeps_links_built_from_our_address(local):
