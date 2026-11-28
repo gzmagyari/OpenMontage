@@ -58,6 +58,10 @@ MODES = ("turbo", "fast", "quality")
 DEFAULT_MODE = "turbo"
 DEFAULT_WAIT_MINUTES = 90.0
 POLL_SECONDS = 5.0
+# A status or result call that times out or cannot connect is tried again this many times in a row before the
+# gateway is taken as down: FalClone can be slow to answer for a moment while it is busy (a big upload, a
+# finished render being copied), and giving up at once left the GPU job running with nobody waiting for it.
+POLL_MISSES = 6
 
 # The clip the gateway makes for each whole-second duration it takes, in frames at 24 a second
 # (FalClone's FRAME_COUNTS). fal makes the same for every duration but 6 s (158 frames where this
@@ -427,10 +431,16 @@ def fetch_result(url: str) -> dict[str, Any]:
     """A finished job's result from the gateway, every link in it read through our address."""
     import requests
 
-    try:
-        response = requests.get(url, headers=headers(), timeout=60)
-    except (requests.ConnectionError, requests.Timeout) as exc:
-        raise GatewayUnreachable(_POLL_DOWN.format(url=base_url())) from exc
+    misses = 0
+    while True:
+        try:
+            response = requests.get(url, headers=headers(), timeout=60)
+            break
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            misses += 1
+            if misses > POLL_MISSES:
+                raise GatewayUnreachable(_POLL_DOWN.format(url=base_url())) from exc
+            time.sleep(POLL_SECONDS)
     if response.status_code >= 400:
         # The gateway, like fal, reports a failed job as finished and says why in its result.
         raise RuntimeError(f"the local GPU gateway could not make it ({response.status_code}): "
@@ -449,11 +459,17 @@ def wait_for(job: dict[str, Any], *, interval: float = POLL_SECONDS) -> dict[str
         if not job_link_ok(job.get(field), local=True):
             raise ValueError("Invalid local gateway job URL")
     deadline = time.monotonic() + wait_seconds()
+    misses = 0
     while True:
         try:
             response = requests.get(job["status_url"], headers=headers(), timeout=20)
         except (requests.ConnectionError, requests.Timeout) as exc:
-            raise GatewayUnreachable(_POLL_DOWN.format(url=base_url())) from exc
+            misses += 1
+            if misses > POLL_MISSES:
+                raise GatewayUnreachable(_POLL_DOWN.format(url=base_url())) from exc
+            time.sleep(interval)
+            continue
+        misses = 0
         response.raise_for_status()
         status = str((response.json() or {}).get("status") or "UNKNOWN").upper()
         if status == "COMPLETED":

@@ -336,6 +336,30 @@ def test_a_failed_job_says_why_and_a_slow_one_is_resumed_not_remade(local, monke
             gw.wait_for(_job(), interval=0)
 
 
+def test_a_slow_answer_is_asked_again_and_only_a_silent_gateway_is_down(local, monkeypatch):
+    import requests
+
+    monkeypatch.setattr(gw.time, "sleep", lambda seconds: None)
+    replies = iter([requests.Timeout("slow"), requests.ConnectionError("busy"), _response({"status": "IN_PROGRESS"}),
+                    requests.Timeout("slow"), _response({"status": "COMPLETED"}),
+                    requests.Timeout("slow"), _response({"video": {"url": "http://127.0.0.1:8765/files/outputs/r1/c.mp4"}})])
+
+    def answer(*args, **kwargs):
+        reply = next(replies)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    with patch("requests.get", side_effect=answer) as get:
+        result = gw.wait_for(_job(), interval=0)
+    assert result == {"video": {"url": f"{GATEWAY}/files/outputs/r1/c.mp4"}}
+    assert get.call_count == 7
+    with patch("requests.get", side_effect=requests.ConnectionError("refused")) as get:
+        with pytest.raises(gw.GatewayUnreachable, match="resume the existing job"):
+            gw.wait_for(_job(), interval=0)
+    assert get.call_count == gw.POLL_MISSES + 1
+
+
 def test_a_local_job_is_followed_only_at_the_gateway(local, monkeypatch):
     with pytest.raises(ValueError, match="Invalid local gateway job URL"):
         gw.wait_for({"status_url": "https://queue.fal.run/x/requests/r1/status",
