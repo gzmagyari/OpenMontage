@@ -1,0 +1,6 @@
+#!/bin/sh
+# The director's shell (CLAUDE_CODE_SHELL, set in engine/agent/session.py cli_switches): bash itself,
+# started with an empty stdin. The CLI gives a command an empty stdin itself unless the command holds
+# a heredoc; then it inherits the CLI's own socket, and anything in it that reads stdin waits for the
+# Bash time limit. With this, such a read ends at once. Heredocs and pipes bring their own input.
+exec /bin/bash "$@" </dev/null

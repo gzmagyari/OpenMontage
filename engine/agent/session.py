@@ -138,9 +138,17 @@ def anthropic_credential(repo_root: Path) -> tuple[str, str]:
     return "ANTHROPIC_API_KEY", anthropic_api_key(repo_root)
 
 
+# The director's shell: bash started with an empty stdin. The CLI runs a command with an empty stdin
+# unless the command holds a heredoc; then the command inherits the CLI's own socket, and anything in
+# it that reads stdin waits for the Bash time limit below. On 2026-12-03 (ReelHatch video #32) the
+# director ended a heredoc command with a stray `cat > /tmp/dummy`, and the job sat at 10% for twenty
+# minutes. The repository is read-only in the box, at the same path, so the agent cannot remove it.
+DIRECTOR_SHELL = Path(__file__).resolve().parents[1] / "sandbox" / "shell" / "bash"
+
+
 def cli_switches() -> dict[str, str]:
     """The CLI behaviour every job needs, boxed or not."""
-    return {
+    switches = {
         # Unattended runs ride out transient 429/529s instead of failing the turn.
         "CLAUDE_CODE_RETRY_WATCHDOG": "1",
         "CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS": str(30 * 60 * 1000),
@@ -151,6 +159,9 @@ def cli_switches() -> dict[str, str]:
         "BASH_MAX_TIMEOUT_MS": str(30 * 60 * 1000),
         "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     }
+    if os.name != "nt":
+        switches["CLAUDE_CODE_SHELL"] = str(DIRECTOR_SHELL)
+    return switches
 
 
 def session_env(repo_root: Path, extra: dict[str, str] | None = None) -> dict[str, str]:

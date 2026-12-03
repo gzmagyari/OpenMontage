@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -410,3 +412,27 @@ def test_boxes_are_required_unless_switched_off(monkeypatch):
     assert load_settings().agent_sandbox == "required"
     monkeypatch.setenv("OPENMONTAGE_AGENT_SANDBOX", "Off")
     assert load_settings().agent_sandbox == "off"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the director's shell is a POSIX script")
+def test_a_read_of_stdin_after_a_heredoc_ends_at_once():
+    # ReelHatch video #32 (2026-12-03): the director ended a heredoc command with a stray `cat`. The CLI
+    # gives a command holding a heredoc its own socket as stdin, so the read waited for the Bash time
+    # limit and the job sat at 10%. The director's shell starts every command with an empty stdin.
+    from engine.agent.session import DIRECTOR_SHELL, cli_switches
+
+    assert cli_switches()["CLAUDE_CODE_SHELL"] == str(DIRECTOR_SHELL)
+    assert DIRECTOR_SHELL.name == "bash" and os.access(DIRECTOR_SHELL, os.X_OK)
+    command = "cat > /dev/null <<'EOF'\nthe plan\nEOF\ncat > /dev/null; echo ended"
+    reader, writer = os.pipe()  # the CLI's socket: open for the whole run, nothing ever written
+    try:
+        done = subprocess.run([str(DIRECTOR_SHELL), "-c", command], stdin=reader, capture_output=True,
+                              text=True, timeout=10)
+    finally:
+        os.close(reader)
+        os.close(writer)
+    assert done.returncode == 0 and done.stdout.strip() == "ended"
+    # The heredoc still brings its own input.
+    done = subprocess.run([str(DIRECTOR_SHELL), "-c", "cat <<'EOF'\nthe plan\nEOF"], capture_output=True,
+                          text=True, timeout=10)
+    assert done.stdout.strip() == "the plan"

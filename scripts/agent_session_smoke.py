@@ -18,6 +18,10 @@ one real session on the production options, about $0.01 of Haiku and no paid too
      that returns at once, then one call that waits for the line the shell prints at its end.
      The Bash tool's own background mode is switched off in jobs, so this is the only way a
      job overlaps its batch with other work, and the time gates rest on it.
+  7. a heredoc that writes a file, then a read of stdin in the same call, the shape of ReelHatch
+     video #32's command (2026-12-03): the CLI gives such a call its own socket as stdin, and the
+     read waited for the Bash time limit. The director's shell (engine/sandbox/shell/bash) starts
+     every command with an empty stdin, so the read ends at once.
 
 It also proves the live view (engine/agent/activity.py) where a fake stream cannot: the CLI inside the
 box sends the model's answer as it is written (partial messages), so a step shows before its call is
@@ -83,6 +87,8 @@ BATCH_SECONDS = 6
 # AGENT_GUIDE.md, Latency rule 5, word for word (a test keeps the two the same).
 BATCH_LAUNCH = "nohup sh -c 'python work/burst.py; echo \"BURST EXIT $?\"' > work/burst.out 2>&1 &"
 BATCH_WAIT = "until grep -q \"BURST EXIT\" work/burst.out; do sleep 3; done"
+# After a heredoc, a read of stdin (video #32's stray `cat > /tmp/dummy`): it must end at once.
+STDIN_READ = "cat > /dev/null; echo STDIN ENDED"
 
 
 def prompt(project: Path) -> str:
@@ -97,6 +103,8 @@ def prompt(project: Path) -> str:
         "5. Use the WebFetch tool on https://example.com and report the page title.\n"
         f"6. cd {project} && mkdir -p work && echo \"{stand_in}\" > work/burst.py; {BATCH_LAUNCH}\n"
         f"7. cd {project} && {BATCH_WAIT}; cat work/burst.out\n"
+        "8. This one is several lines; send them as one Bash command, exactly as written:\n"
+        f"cd {project} && cat > work/plan.md <<'EOF'\n# plan\nEOF\n{STDIN_READ}\n"
         "Then reply with the word DONE."
     )
 
@@ -120,6 +128,7 @@ async def run() -> int:
     tools: list[str] = []
     began: dict[str, tuple[str, float]] = {}  # tool call id -> (its input, when it was issued)
     launch_seconds: list[float] = []          # how long the call that starts the batch held the session
+    stdin_seconds: list[float] = []           # how long the heredoc call with a read of stdin took
 
     def on_event(entry: dict) -> None:
         if entry.get("kind") == "tool":
@@ -130,6 +139,8 @@ async def run() -> int:
             asked, at = began.get(str(entry.get("tool_use_id")), ("", time.monotonic()))
             if "nohup" in asked:
                 launch_seconds.append(time.monotonic() - at)
+            if "STDIN ENDED" in asked:
+                stdin_seconds.append(time.monotonic() - at)
             print(f"  result: {results[-1][:90]!r}", flush=True)
 
     def on_message(message) -> None:
@@ -201,6 +212,8 @@ async def run() -> int:
         # Well under the stand-in batch's own length: the call returned while the batch ran on.
         "the detached batch started without holding its call": len(launch_seconds) == 1 and launch_seconds[0] < BATCH_SECONDS - 2,
         "one waiting call collected the batch and its exit line": "the batch made its files" in text and "BURST EXIT 0" in text,
+        "a read of stdin after a heredoc ended at once": "STDIN ENDED" in text and len(stdin_seconds) == 1
+        and stdin_seconds[0] < 30,
         # The live view: the answer arrives as it is written, so a step is there before its call is issued.
         "the model's answer arrived as it was being written": partial["events"] > 20,
         "a step showed before its call was issued": "activity" in kinds and "tool" in kinds
