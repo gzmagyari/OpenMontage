@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {chromeTempDir, withTempDir} from '../engine/browserTemp.ts';
+import {DRAW} from '../engine/draw.ts';
 import {lintResolved} from '../engine/lint.ts';
 import {estimateVoice, resolveEdit} from '../engine/resolve.ts';
 import {validateEdit} from '../engine/schema.ts';
@@ -776,8 +777,8 @@ async function render(prepared) {
     t = Date.now();
     try {
       await renderMedia({
-        composition: stage.composition, serveUrl: stage.serveUrl, inputProps: stage.inputProps, codec: 'h264', outputLocation: raw,
-        crf: 18, pixelFormat: 'yuv420p', colorSpace: 'bt709', puppeteerInstance: stage.browser, onBrowserLog: stage.onBrowserLog, logLevel: 'error',
+        ...DRAW, composition: stage.composition, serveUrl: stage.serveUrl, inputProps: stage.inputProps, outputLocation: raw,
+        puppeteerInstance: stage.browser, onBrowserLog: stage.onBrowserLog, logLevel: 'error',
       });
     } finally {
       await closeBrowser(stage.browser);

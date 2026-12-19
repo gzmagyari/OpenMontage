@@ -4,7 +4,7 @@ import React from 'react';
 import {Freeze, Img, OffthreadVideo, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import {ShotContext, useKit, useShot} from './context.tsx';
 import type {ResolvedClip, ResolvedEnter, ResolvedLayout} from './types.ts';
-import {Motion, clamp01, fill} from './ui.tsx';
+import {BehindItself, Motion, clamp01, fill} from './ui.tsx';
 
 const ENTER_FEEL = {damping: 18, stiffness: 230, mass: 0.55};
 
@@ -99,7 +99,7 @@ const Media: React.FC<{clip: ResolvedClip}> = ({clip}) => {
   if (clip.fit !== 'blur') return el();
   return (
     <>
-      {el({objectFit: 'cover', filter: 'blur(46px) brightness(0.45) saturate(1.2)', transform: 'scale(1.35)'})}
+      <BehindItself>{el({objectFit: 'cover'})}</BehindItself>
       {el({objectFit: 'contain'})}
     </>
   );
@@ -181,12 +181,11 @@ const LayoutView: React.FC<{layout: ResolvedLayout; frames: number}> = ({layout,
   const cw = width * layout.width;
   const ch = cw / layout.aspect;
   const top = layout.top !== null ? layout.top * height : (height - ch) / 2;
-  const backdrop = layout.backdrop ?? {...layout.media, motion: null, fit: 'cover' as const};
   return (
     <>
-      <div style={{position: 'absolute', inset: 0, overflow: 'hidden', filter: layout.backdrop ? undefined : 'blur(46px) brightness(0.45) saturate(1.2)', transform: layout.backdrop ? undefined : 'scale(1.35)'}}>
-        <ClipView clip={backdrop} frames={frames} />
-      </div>
+      {layout.backdrop
+        ? <div style={{position: 'absolute', inset: 0, overflow: 'hidden'}}><ClipView clip={layout.backdrop} frames={frames} /></div>
+        : <BehindItself><ClipView clip={{...layout.media, motion: null, fit: 'cover'}} frames={frames} /></BehindItself>}
       <Frame style={{position: 'absolute', left: (width - cw) / 2, top, width: cw, height: ch}}>
         <div style={{position: 'absolute', inset: 0}}><ClipView clip={layout.media} frames={frames} /></div>
       </Frame>

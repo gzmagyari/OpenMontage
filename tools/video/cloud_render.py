@@ -34,9 +34,9 @@ from tools.base_tool import (
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CLOUD_SCRIPT = REPO_ROOT / "remotion-composer" / "kit" / "cli" / "cloud.mjs"
-# What one draw is held to in the job's budget before it runs. Measured draws of 13 to 29 second
-# videos cost $0.015 to $0.032 in function time (2026-11-16); the real figure is recorded after.
-ESTIMATE_USD_PER_SECOND = 0.002
+# What one draw is held to in the job's budget before it runs. Measured draws of 15, 29 and 58 second
+# videos cost $0.026, $0.05 and $0.10 in function time (2026-12-19); the real figure is recorded after.
+ESTIMATE_USD_PER_SECOND = 0.0025
 ESTIMATE_FLOOR_USD = 0.03
 TIMEOUT_SECONDS = 15 * 60
 

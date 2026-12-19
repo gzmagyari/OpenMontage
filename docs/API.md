@@ -446,10 +446,15 @@ Remotion Lambda. Everything else of a job stays where it is.
 - If the draw does not come back as a file, for any reason, `kit render` draws on this machine as before
   and the record says why (`renderer: "local"`, `cloud.error`). A video is never lost to the cloud step.
 
-Measured with 13 to 29 second videos (2026-11-16): the step takes about as long as a local draw (an upload
-of 15 s, a draw of 20 to 50 s, a download of 3 s), costs $0.015 to $0.032 in function time, and leaves this
-machine holding under 1 GB instead of 4.6 GB. Five at once did not slow each other's draw; their uploads
-shared the line.
+Measured with 15, 29 and 58 second videos (2026-12-19): an upload of 12 to 25 s, a draw of 30 to 45 s, a
+download of 3 s, for $0.026, $0.05 and $0.10 in function time. The same 15 second video drawn on this machine
+took 46 s. The cloud leaves this machine holding under 1 GB instead of 4.6 GB. Five at once (2026-11-16) did
+not slow each other's draw; their uploads shared the line.
+
+Both draws use the same picture settings (`remotion-composer/kit/engine/draw.ts`), and every frame is
+captured as PNG. Remotion's default is JPEG, which is faster to capture but puts wrong colours into the file:
+a JPEG holds BT.601 numbers, and the BT.709 setting labels them without converting (about 6 levels off on
+average and up to 20 on a colour chart, against 1 to 3 with PNG).
 
 Setting it up, once per AWS account and region:
 
@@ -461,10 +466,12 @@ Setting it up, once per AWS account and region:
 3. On the container: `REMOTION_AWS_ACCESS_KEY_ID`, `REMOTION_AWS_SECRET_ACCESS_KEY`, `REMOTION_AWS_REGION`
    and `KIT_RENDER=cloud`.
 
-One draw uses 20 to 45 functions, so an account's limit on functions running at once sets how many videos
-can be drawn in the same moment (`npx remotion lambda quotas`). `KIT_CLOUD_FRAMES_PER_FUNCTION` gives each
-function more frames, which uses fewer of them for one video and takes a little longer. `@remotion/lambda`
-has to stay at exactly the version of the other Remotion packages.
+Each function draws 8 frames: 55 functions for a 15 second video, 113 for 30 seconds, and never more than 180
+(a longer video gets more frames for each). A draw lasts as long as its slowest piece, so heavy moments are
+what to look at when one is slow. An account's limit on functions running at once sets how many videos can be
+drawn in the same moment (`npx remotion lambda quotas`); a draw that finds none free falls back to this
+machine. `KIT_CLOUD_FRAMES_PER_FUNCTION` gives each function more frames, which uses fewer of them for one
+video and takes longer. `@remotion/lambda` has to stay at exactly the version of the other Remotion packages.
 
 ## A voice for each video
 

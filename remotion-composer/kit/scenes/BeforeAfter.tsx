@@ -5,7 +5,7 @@
 import React from 'react';
 import {Easing, Img, interpolate, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import {useLook, useShot} from '../engine/context.tsx';
-import {clamp01, easeIO, fill} from '../engine/ui.tsx';
+import {BehindItself, clamp01, easeIO, fill} from '../engine/ui.tsx';
 
 export type ChromeProps = {
   /** Divider position, 0 (left edge) to 1 (right edge). */
@@ -136,7 +136,7 @@ export const BeforeAfter: React.FC<BeforeAfterProps> = (p) => {
   const inner = core({labelSize: p.labelSize ?? width * (40 / 1080), labelInset: p.labelInset ?? width * (20 / 1080), labelTop: p.labelTop ?? width * (20 / 1080)}, 'center');
   return (
     <div style={{position: 'absolute', inset: 0, background: look.background ?? '#111'}}>
-      <Img src={staticFile(after)} style={{...fill, filter: 'blur(46px) brightness(0.45) saturate(1.2)', transform: 'scale(1.35)'}} />
+      <BehindItself><Img src={staticFile(after)} style={fill} /></BehindItself>
       {Frame ? <Frame style={box}>{inner}</Frame> : <div style={{...box, borderRadius: 32, overflow: 'hidden', boxShadow: '0 30px 60px rgba(0,0,0,0.5)'}}>{inner}</div>}
     </div>
   );

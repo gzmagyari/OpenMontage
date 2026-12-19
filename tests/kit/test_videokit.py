@@ -250,8 +250,8 @@ def test_a_small_video_from_init_to_export(tmp_path: Path):
         "voice": {"lines": [{"id": "A", "text": "A tone stands in for the voice."}]},
         "music": {"file": "assets/audio/music.wav"},
         "main": [{"video": "assets/video/clip.mp4", "until": {"word": "stands"}},
-                 {"color": "#203040", "until": {"voice": "end"}, "enter": "slide-up"},
-                 {"video": "assets/video/clip.mp4", "start": 1, "for": 1}],
+                 {"color": "#C8321E", "until": {"voice": "end"}, "enter": "slide-up"},
+                 {"video": "assets/video/clip.mp4", "start": 1, "for": 1, "fit": "blur"}],
         "overlays": [{"tag": "hello", "from": 0.3, "for": 1.2}],
     }
     (project / "composition" / "edit.json").write_text(json.dumps(edit), encoding="utf-8")
@@ -289,7 +289,16 @@ def test_a_small_video_from_init_to_export(tmp_path: Path):
     video = next(s for s in probe["streams"] if s["codec_type"] == "video")
     assert (video["codec_name"], video["width"], video["height"], video["color_space"]) == ("h264", 540, 960, "bt709")
     assert any(s["codec_type"] == "audio" for s in probe["streams"])
-    assert float(probe["format"]["duration"]) == pytest.approx(voice.duration_of(project / "assets/audio/voice_A.wav") + 1.0, abs=0.2)
+    spoken_seconds = voice.duration_of(project / "assets/audio/voice_A.wav")
+    assert float(probe["format"]["duration"]) == pytest.approx(spoken_seconds + 1.0, abs=0.2)
+    # The colours in the file are the colours of the edit, read the way its label says: the red card
+    # (200, 50, 30) came out as (213, 63, 27) while the frames were captured as JPEG. Read in the
+    # middle of the frame: the look shades its edges.
+    card = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{spoken_seconds - 0.3:.2f}", "-i", str(out), "-frames:v", "1",
+                           "-vf", "crop=40:40:250:412,scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb24",
+                           "-f", "rawvideo", "-"], capture_output=True, check=True, timeout=60).stdout
+    seen = [sum(card[i::3]) / (len(card) // 3) for i in range(3)]
+    assert seen == pytest.approx([200, 50, 30], abs=4), seen
 
 
 @pytest.mark.skipif(not CAN_RENDER, reason="needs the image's Chrome and Node modules (Linux)")
@@ -304,8 +313,8 @@ def test_a_draft_holds_up_while_files_and_scenes_are_still_being_made(tmp_path: 
         "music": {"file": "assets/audio/music.mp3"},
         "captions": {"enabled": False},
         "main": [
-            {"scene": "KineticText", "props": {"text": "Closed\nSaturday", "backdrop": {"video": "assets/video/shop.mp4", "dim": 0.4}}, "for": 2},
-            {"scene": "BeforeAfter", "props": {"pair": "refs/room"}, "for": 2, "enter": "punch"},
+            {"scene": "KineticText", "props": {"text": "Closed\nSaturday", "backdrop": {"video": "assets/video/shop.mp4", "dim": 0.4, "blur": 24}}, "for": 2},
+            {"scene": "BeforeAfter", "props": {"pair": "refs/room", "frame": "card"}, "for": 2, "enter": "punch"},
             {"scene": "Stamp", "props": {"word": "10 AM", "backdrop": "assets/images/door.png"}, "for": 2},
         ],
         "overlays": [{"tag": "soon", "from": 0.4, "for": 1.2}],

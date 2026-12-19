@@ -13,10 +13,11 @@
 //
 // Settings (the server's environment): REMOTION_AWS_ACCESS_KEY_ID and
 // REMOTION_AWS_SECRET_ACCESS_KEY, REMOTION_AWS_REGION (us-east-1 when unset), and optionally
-// KIT_CLOUD_FRAMES_PER_FUNCTION (more frames each means fewer functions for one video).
+// KIT_CLOUD_FRAMES_PER_FUNCTION (more frames each means fewer functions for one video; engine/draw.ts).
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {DRAW, framesPerFunction} from '../engine/draw.ts';
 
 const args = process.argv.slice(2);
 const option = (name, fallback = null) => {
@@ -86,12 +87,11 @@ try {
   facts.upload_seconds = +((Date.now() - mark) / 1000).toFixed(1);
 
   mark = Date.now();
-  const perFunction = Number(process.env.KIT_CLOUD_FRAMES_PER_FUNCTION || 0);
+  const frames = Number(inputProps.resolved?.durationInFrames ?? 0);
+  const each = framesPerFunction(frames, Number(process.env.KIT_CLOUD_FRAMES_PER_FUNCTION || 0));
   const started = await lambda.renderMediaOnLambda({
-    region, functionName, serveUrl: site.serveUrl, composition: 'Video', inputProps,
-    codec: 'h264', crf: 18, pixelFormat: 'yuv420p', colorSpace: 'bt709',
-    privacy: 'private', maxRetries: 1, logLevel: 'error', deleteAfter: '1-day',
-    ...(perFunction >= 4 ? {framesPerLambda: Math.round(perFunction)} : {}),
+    ...DRAW, region, functionName, serveUrl: site.serveUrl, composition: 'Video', inputProps,
+    privacy: 'private', maxRetries: 1, logLevel: 'error', deleteAfter: '1-day', framesPerLambda: each,
   });
   renderId = started.renderId;
   let progress;

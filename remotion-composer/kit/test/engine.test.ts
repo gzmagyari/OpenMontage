@@ -5,6 +5,7 @@ import test from 'node:test';
 import {chromeTempDir, MEMORY_DIR, ROOM_BYTES, TMPFS_MAGIC, withTempDir} from '../engine/browserTemp.ts';
 import {groupWords, takePhrases} from '../engine/captions.ts';
 import {contrastRatio} from '../engine/color.ts';
+import {DRAW, framesPerFunction} from '../engine/draw.ts';
 import {lintResolved} from '../engine/lint.ts';
 import {estimateVoice, resolveEdit} from '../engine/resolve.ts';
 import {validateEdit} from '../engine/schema.ts';
@@ -373,4 +374,25 @@ test('a NumberedStep badge may rest beside tags, but two of them at once are fla
   assert.equal(overlap([step(1, 0), {tag: 'a quick label', from: 1, for: 3}]), 0);
   assert.equal(overlap([step(1, 0), step(2, 3)]), 1);
   assert.equal(overlap([{tag: 'one label', from: 1, for: 3}, {tag: 'another label', from: 2, for: 3}]), 1);
+});
+
+test('the final draw captures PNG frames: JPEG ones put BT.601 colours under the BT.709 label', () => {
+  assert.deepEqual(DRAW, {codec: 'h264', imageFormat: 'png', crf: 18, pixelFormat: 'yuv420p', colorSpace: 'bt709'});
+});
+
+test('a cloud draw is split into enough pieces, and the last one is never too short to join', () => {
+  assert.equal(framesPerFunction(900), 8);
+  assert.equal(framesPerFunction(1800), 10); // no more than 180 functions for one video
+  assert.equal(framesPerFunction(2700), 15);
+  assert.equal(framesPerFunction(866), 10); // 8 and 9 would leave a last piece of two frames
+  assert.equal(framesPerFunction(900, 30), 30); // the server's own setting
+  assert.equal(framesPerFunction(9000, 30), 50);
+  for (let frames = 1; frames <= 6000; frames++) {
+    for (const asked of [0, 5, 20, 41]) {
+      const each = framesPerFunction(frames, asked);
+      const last = frames % each || Math.min(each, frames);
+      assert.ok(frames <= each || last >= 3, `${frames} frames by ${each} leave a last piece of ${last}`);
+      assert.ok(Math.ceil(frames / each) <= 180, `${frames} frames by ${each}`);
+    }
+  }
 });

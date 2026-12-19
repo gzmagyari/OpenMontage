@@ -4,7 +4,7 @@
 import React from 'react';
 import {Img, OffthreadVideo, staticFile} from 'remotion';
 import {useLook} from '../engine/context.tsx';
-import {fill} from '../engine/ui.tsx';
+import {Blurred, fill} from '../engine/ui.tsx';
 
 export type BackdropSpec = string | {color?: string; image?: string; video?: string; blur?: number; dim?: number};
 
@@ -17,11 +17,10 @@ export const Backdrop: React.FC<{spec?: BackdropSpec}> = ({spec}) => {
   const s = typeof spec === 'string' ? (IMAGE.test(spec) ? {image: spec} : VIDEO.test(spec) ? {video: spec} : {color: spec}) : spec ?? {};
   const media = s.image ?? s.video;
   const dim = s.dim ?? (media ? 0.45 : 0);
-  const style: React.CSSProperties = {...fill, filter: s.blur ? `blur(${s.blur}px)` : undefined, transform: s.blur ? 'scale(1.15)' : undefined};
+  const shown = s.image ? <Img src={staticFile(s.image)} style={fill} /> : s.video ? <OffthreadVideo src={staticFile(s.video)} muted volume={0} style={fill} /> : null;
   return (
     <div style={{position: 'absolute', inset: 0, overflow: 'hidden', background: s.color ?? look.background ?? look.tokens.color.ink}}>
-      {s.image ? <Img src={staticFile(s.image)} style={style} /> : null}
-      {s.video ? <OffthreadVideo src={staticFile(s.video)} muted volume={0} style={style} /> : null}
+      {shown && s.blur ? <Blurred radius={s.blur} scale={1.15}>{shown}</Blurred> : shown}
       {dim > 0 ? <div style={{position: 'absolute', inset: 0, background: `rgba(0,0,0,${dim})`}} /> : null}
     </div>
   );

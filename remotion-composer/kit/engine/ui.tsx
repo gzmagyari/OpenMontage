@@ -10,6 +10,25 @@ export const easeIO = Easing.bezier(0.65, 0, 0.35, 1);
 
 export const fill: React.CSSProperties = {position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover'};
 
+/** A picture or clip blurred to sit behind something, filling the frame. It is blurred as a small copy
+ *  and scaled up: under a blur this wide the two look the same, and a full-size blur is worked out
+ *  again on every frame of an entrance or a zoom, which made such a moment the slowest part of a draw
+ *  (eight frames on Lambda: 38 s, small 24 s). */
+export const Blurred: React.FC<{radius: number; scale: number; effects?: string; children: React.ReactNode}> = ({radius, scale, effects, children}) => {
+  // At least 5 px of blur stays on the small copy, so a light blur is not made coarser.
+  const shrink = Math.max(1, Math.min(8, Math.floor(radius / 5)));
+  return (
+    <div style={{position: 'absolute', left: 0, top: 0, width: `${100 / shrink}%`, height: `${100 / shrink}%`, transform: `scale(${shrink})`, transformOrigin: '0 0', willChange: 'transform'}}>
+      <div style={{position: 'absolute', inset: 0, overflow: 'hidden', filter: `blur(${radius / shrink}px)${effects ? ` ${effects}` : ''}`, transform: `scale(${scale})`}}>{children}</div>
+    </div>
+  );
+};
+
+/** What a picture or clip looks like behind itself, when it does not fill a tall frame. */
+export const BehindItself: React.FC<{children: React.ReactNode}> = ({children}) => (
+  <Blurred radius={46} scale={1.35} effects="brightness(0.45) saturate(1.2)">{children}</Blurred>
+);
+
 /** A slow camera move across `frames`: it holds its end state afterwards. */
 export const Motion: React.FC<{motion: ResolvedMotion | null; frames: number; children: React.ReactNode}> = ({motion, frames, children}) => {
   const frame = useCurrentFrame();

@@ -38,7 +38,7 @@ def test_it_is_a_desk_tool_with_a_price_before_it_runs(monkeypatch):
     assert tool.runtime is ToolRuntime.API and tool.name == "cloud_render"
     # A paid call without a price is refused in a job: every draw has one, by the video's length.
     assert tool.estimate_cost({}) == 0.03 == tool.estimate_cost({"seconds": "soon"})
-    assert tool.estimate_cost({"seconds": 10}) == 0.03 and tool.estimate_cost({"seconds": 60}) == 0.12
+    assert tool.estimate_cost({"seconds": 10}) == 0.03 and tool.estimate_cost({"seconds": 60}) == 0.15
     monkeypatch.delenv("REMOTION_AWS_SECRET_ACCESS_KEY", raising=False)
     assert tool.get_status() is ToolStatus.UNAVAILABLE
     # Inside a job's box the key's name holds a placeholder: the tool still counts as set up there.
@@ -100,7 +100,7 @@ def test_a_failed_draw_says_why_and_still_reports_what_it_cost(tmp_path, monkeyp
     monkeypatch.setattr(cloud_render.subprocess, "run", stuck)
     result = CloudRender().execute({"project_path": str(project), "seconds": 30})
     # A draw that never answered may still have been billed: it counts at its estimate.
-    assert not result.success and "did not finish" in result.error and result.cost_usd == 0.06
+    assert not result.success and "did not finish" in result.error and result.cost_usd == 0.075
 
 
 def test_the_kits_way_out_prints_one_line_and_tells_success_by_its_exit(tmp_path, monkeypatch, capsys):
@@ -151,5 +151,11 @@ def test_the_kit_asks_the_cloud_first_and_draws_locally_when_it_cannot():
     # What was uploaded is removed whatever happened, and a draw's file expires by itself.
     assert script.index("} finally {") < script.index("await lambda.deleteSite({bucketName, siteName, region});")
     assert "deleteAfter: '1-day'" in script and "privacy: 'private'" in script
+    # Both draw with the same picture settings (engine/draw.ts), so a video looks the same from either.
+    for text, call in ((kit, "await renderMedia({"), (script, "await lambda.renderMediaOnLambda({")):
+        options = text[text.index(call) + len(call):].split("});")[0]
+        assert options.lstrip().startswith("...DRAW,"), call
+        assert not any(setting in options for setting in ("codec:", "imageFormat:", "colorSpace:", "pixelFormat:", "crf:")), call
+    assert "framesPerLambda: each," in script and "framesPerFunction(frames, " in script
     package = json.loads((REPO / "remotion-composer/package.json").read_text(encoding="utf-8"))
     assert package["dependencies"]["@remotion/lambda"] == "4.0.484"
