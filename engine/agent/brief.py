@@ -81,6 +81,13 @@ _CANVAS = {  # (wide, resolution) -> "WxH"
 _TAKE_RATE = {"768p": "$0.04/s at 768P", "480p": "$0.025/s at 480P"}
 _CLIP_RATE = {"768p": "about $0.04 per output second at 768P", "480p": "about $0.025 per output second at 480P"}
 
+# What the moving footage is made with (the job's `quality` option). In a "high" job the take and
+# clip tools use the high-quality model by themselves (tools/video/muse.py), so its briefs differ
+# only where the director has to know it: rules 5 and 6, the review, and a revision. The texts of
+# a "normal" job are the pinned ones.
+QUALITIES = ("normal", "high")
+DEFAULT_QUALITY = "normal"
+
 
 def clean_style(value: Any) -> str:
     """A job's style as the brief understands it: an unknown or missing one is the default."""
@@ -96,6 +103,79 @@ def clean_resolution(value: Any) -> str:
     """A job's generation tier: an unknown or missing one is the default (today's behavior)."""
     value = str(value or "").lower()
     return value if value in RESOLUTIONS else DEFAULT_RESOLUTION
+
+
+def clean_quality(value: Any) -> str:
+    """How good a job's moving footage is: an unknown or missing value is the default."""
+    value = str(value or "").lower()
+    return value if value in QUALITIES else DEFAULT_QUALITY
+
+
+def _take_rule(resolution: str, quality: str) -> str:
+    """Rule 5 of a brief: how a person talking to the camera is made."""
+    if quality == "high":
+        return """5. Every on-camera talking shot comes from tool `fal_avatar`. The client chose HIGH QUALITY
+   footage for this video: in this job the tool makes every take on the high-quality model by
+   itself, so name no `model` and no `resolution` ($0.08 a second, whole seconds, 4 at least).
+   Read the skill in `.agents/skills/muse-video/` before the first call and write the takes by it:
+   this model acts what you describe, with the face, the hands and the whole upper body, so give
+   every line the performance that fits its words. Generate each take from the PREPARED audio
+   `kit voice` lists for it (`assets/audio/voice_<part>.wav`) with `trim_silence` off, and save it
+   at the path listed beside it: the word timings belong to that exact file.
+   The take's prompt holds the person MID-DELIVERY: already talking to the camera at the very
+   first frame. Never write an entrance, a pause, a glance, a beat or a "then" into a take
+   prompt - staging lives across cuts, never inside a take (takes whose lips start late, 2026-11-19).
+   This job has no lip repair: a take whose lips are wrong is made again.
+   Never use a video model's own generated speech; never add a second voice."""
+    take_rate = _TAKE_RATE[resolution]
+    return f"""5. Every on-camera talking shot comes from tool `fal_avatar` - read its skill in
+   `.agents/skills/fal-avatar/` before the first call and follow its audio contract and prompt
+   rules. The default take model is `"h3max-turbo"` (one audio-conditioned acting generation
+   with native lips, {take_rate}; `"h3max"` is the same take on the full model at twice
+   the price). Reserve `"h3max-acting"` (adds a frame-accurate lip-sync
+   pass, ~$0.28/s) for tight close-ups and lip-critical shots - and when QC finds a delivered
+   take's lips wanting, prefer the lip-fix mode on THAT take (pass the take as `video_path`
+   with its line's audio, +$0.20/s, no new plate) over regenerating. Generate each take from the
+   PREPARED audio `kit voice` lists for it (`assets/audio/voice_<part>.wav`) with `trim_silence`
+   off, and save it at the path listed beside it: the word timings belong to that exact file.
+   The take's prompt holds the person MID-DELIVERY: already talking to the camera at the very
+   first frame. Never write an entrance, a pause, a glance, a beat or a "then" into a take
+   prompt - staging lives across cuts, never inside a take (takes whose lips start late, 2026-11-19).
+   Never use a video model's own generated speech; never add a second voice."""
+
+
+def _clip_tool(resolution: str, quality: str) -> str:
+    """The part of rule 6 that says how a scene without a take gets its motion."""
+    if quality == "high":
+        return """`h3_max_video` (operation image_to_video; in this job it too
+   makes everything on the high-quality model by itself: name no `model`; $0.08 a second; the
+   same skill as the takes, `.agents/skills/muse-video/`): generate the still, then give it real
+   subject and camera motion with a clear motion prompt. A clip runs exactly the seconds you ask
+   for, in whole seconds, 4 at least: ask for the time it is on screen, rounded up."""
+    clip_rate = _CLIP_RATE[resolution]
+    return f"""`h3_max_video` (model `h3-max-turbo`, its default, operation
+   image_to_video, {clip_rate}; skill in `.agents/skills/minimax-h3/`): generate the still,
+   then give it real subject and camera motion with a clear motion prompt."""
+
+
+def _movement_review(quality: str) -> str:
+    """One more point of the quality bar for takes whose people really move."""
+    return ("" if quality != "high" else
+            "\n- People move more in this job's takes than their portrait suggests: they lean in, lift a hand,"
+            "\n  turn. Look at each take where the head is largest and where the hands are highest, and keep every"
+            "\n  label, card and picture of the edit clear of the hands and of the whole head at that moment: a"
+            "\n  label across the forehead or the hair covers the person too. Where a shot needs one above the"
+            "\n  presenter, leave the room for it when you make that shot's picture.")
+
+
+def _footage_of_a_revision(quality: str) -> str:
+    """How a revision makes footage again."""
+    if quality == "high":
+        return ("fal_avatar takes for on-camera speech and h3_max_video motion on scenes without a take - both\n"
+                "make everything on this video's high-quality model by themselves: name no model, and a take whose\n"
+                "lips are wrong is made again, there is no lip repair -")
+    return ("fal_avatar takes for on-camera speech - model h3max-turbo, and a delivered take's lips are\n"
+            "fixed in place before the take is regenerated - h3_max_video motion on scenes without a take,")
 
 
 def canvas_size(profile: str, resolution: str) -> str:
@@ -471,6 +551,7 @@ def _build_general_brief(
     music: bool,
     resolution: str,
     realism: str,
+    quality: str,
 ) -> str:
     """The brief of the general recipe (profile "tiktok"): a vertical video of whatever the request
     describes. No kind of video is its default: the request decides whether anyone speaks, who is
@@ -491,8 +572,10 @@ def _build_general_brief(
                    f' The edit\'s canvas is {{"size": "{canvas}", "fps": 30, "safe": "tiktok"}} - the\n'
                    "    staged skeleton starts at the TikTok default (1080x1920, safe \"tiktok\"): change it\n"
                    "    before the first `kit check`.")
-    take_rate = _TAKE_RATE[resolution]
-    clip_rate = _CLIP_RATE[resolution]
+    quality = clean_quality(quality)
+    take_rule = _take_rule(resolution, quality)
+    clip_tool = _clip_tool(resolution, quality)
+    movement_review = _movement_review(quality)
     realism_note = _REALISM_NOTE if realism_on(realism) else ""
     card = presenter_card(project_dir.name or project)
     references_section = _references_section(references)
@@ -615,24 +698,9 @@ How to read the request:
    never trim or split a line yourself.
    A video with no spoken voice has no voice lines: rules 4 and 5 do not apply to it, and nothing
    is spoken to fill it.
-5. Every on-camera talking shot comes from tool `fal_avatar` - read its skill in
-   `.agents/skills/fal-avatar/` before the first call and follow its audio contract and prompt
-   rules. The default take model is `"h3max-turbo"` (one audio-conditioned acting generation
-   with native lips, {take_rate}; `"h3max"` is the same take on the full model at twice
-   the price). Reserve `"h3max-acting"` (adds a frame-accurate lip-sync
-   pass, ~$0.28/s) for tight close-ups and lip-critical shots - and when QC finds a delivered
-   take's lips wanting, prefer the lip-fix mode on THAT take (pass the take as `video_path`
-   with its line's audio, +$0.20/s, no new plate) over regenerating. Generate each take from the
-   PREPARED audio `kit voice` lists for it (`assets/audio/voice_<part>.wav`) with `trim_silence`
-   off, and save it at the path listed beside it: the word timings belong to that exact file.
-   The take's prompt holds the person MID-DELIVERY: already talking to the camera at the very
-   first frame. Never write an entrance, a pause, a glance, a beat or a "then" into a take
-   prompt - staging lives across cuts, never inside a take (takes whose lips start late, 2026-11-19).
-   Never use a video model's own generated speech; never add a second voice.
+{take_rule}
 6. Every scene moves - this is a video, not a slideshow. A scene not covered by an avatar take is
-   animated from its still with tool `h3_max_video` (model `h3-max-turbo`, its default, operation
-   image_to_video, {clip_rate}; skill in `.agents/skills/minimax-h3/`): generate the still,
-   then give it real subject and camera motion with a clear motion prompt. A slow pan or zoom
+   animated from its still with tool {clip_tool} A slow pan or zoom
    over a static image is a last resort for when the budget is already spent, never the plan,
    and a fully static frame is allowed only as a deliberate closing beat.
    A shot is as long as its action needs: one clip can be asked for at any length up to 15
@@ -707,7 +775,7 @@ decision log and RUN_REPORT.md.
   person's identity holds and the mouth MOVES WITH THE FIRST WORDS (frames inside the first second
   must show the mouth working; lips that start late make every cut look out of sync), and probe
   the audio level - a take whose audio peaks near zero is broken. Reshoot a bad take at most once; prefer a reshoot over
-  keeping a bad take.
+  keeping a bad take.{movement_review}
 - Review every clip before using it: look at frames from its start, its middle and its end. The
   subject does what the shot list says for as long as the shot is on screen, and nothing in it
   breaks (a second subject, a limb too many, a background that melts). Reshoot a bad clip at most
@@ -786,6 +854,7 @@ def build_brief(
     resolution: str = DEFAULT_RESOLUTION,
     chapter: dict[str, Any] | None = None,
     realism: str = "off",
+    quality: str = DEFAULT_QUALITY,
 ) -> str:
     if clean_profile(profile) == "tiktok":
         # The general recipe has a text of its own (above). It leaves here, so nothing below is
@@ -794,7 +863,7 @@ def build_brief(
         return _build_general_brief(
             prompt=prompt, references=references, project_dir=project_dir, budget_usd=budget_usd,
             duration_seconds=duration_seconds, language=language, captions=captions, music=music,
-            resolution=resolution, realism=realism)
+            resolution=resolution, realism=realism, quality=quality)
     project = str(project_dir)
     style = clean_style(style)
     realism_note = _REALISM_NOTE if realism_on(realism) else ""
@@ -828,8 +897,10 @@ def build_brief(
                    "    staged skeleton starts at the TikTok default (1080x1920, safe \"tiktok\"): change it\n"
                    "    before the first `kit check`.")
     style_section = _style_section(style) if profile == "ugc-ad" else ""
-    take_rate = _TAKE_RATE[resolution]
-    clip_rate = _CLIP_RATE[resolution]
+    quality = clean_quality(quality)
+    take_rule = _take_rule(resolution, quality)
+    clip_tool = _clip_tool(resolution, quality)
+    movement_review = _movement_review(quality)
     look_rule = (
         "The creator look staged into the job IS this video's register: keep it. Restyle only\n"
         "    `composition/src/look/tokens.ts` where the content truly needs it (the marker colour for\n"
@@ -1045,24 +1116,9 @@ Target: {target_spec}, about {duration_seconds:g} seconds, language: {language}.
    `kit voice`: it tightens the pauses, times
    every word of the script and lays the lines end to end. Never hand-roll audio filters and
    never trim or split a line yourself.
-5. Every on-camera talking shot comes from tool `fal_avatar` - read its skill in
-   `.agents/skills/fal-avatar/` before the first call and follow its audio contract and prompt
-   rules. The default take model is `"h3max-turbo"` (one audio-conditioned acting generation
-   with native lips, {take_rate}; `"h3max"` is the same take on the full model at twice
-   the price). Reserve `"h3max-acting"` (adds a frame-accurate lip-sync
-   pass, ~$0.28/s) for tight close-ups and lip-critical shots - and when QC finds a delivered
-   take's lips wanting, prefer the lip-fix mode on THAT take (pass the take as `video_path`
-   with its line's audio, +$0.20/s, no new plate) over regenerating. Generate each take from the
-   PREPARED audio `kit voice` lists for it (`assets/audio/voice_<part>.wav`) with `trim_silence`
-   off, and save it at the path listed beside it: the word timings belong to that exact file.
-   The take's prompt holds the person MID-DELIVERY: already talking to the camera at the very
-   first frame. Never write an entrance, a pause, a glance, a beat or a "then" into a take
-   prompt - staging lives across cuts, never inside a take (takes whose lips start late, 2026-11-19).
-   Never use a video model's own generated speech; never add a second voice.
+{take_rule}
 6. Every scene moves - this is a video, not a slideshow. A scene not covered by an avatar take is
-   animated from its still with tool `h3_max_video` (model `h3-max-turbo`, its default, operation
-   image_to_video, {clip_rate}; skill in `.agents/skills/minimax-h3/`): generate the still,
-   then give it real subject and camera motion with a clear motion prompt. A slow pan or zoom
+   animated from its still with tool {clip_tool} A slow pan or zoom
    over a static image is a last resort for when the budget is already spent, never the plan,
    and a fully static frame is allowed only as {closing_beat}.
 {hook_rule}
@@ -1115,7 +1171,7 @@ the edit and the plan file and record the reason in the decision log and RUN_REP
 
 ## Quality bar
 
-{take_review}
+{take_review}{movement_review}
 - Hold every other shot that shows the presenter, or part of them, against the portrait: the
   hair, the skin tone (hands included) and the clothes are the portrait's, or the shot is
   somebody else's and does not ship.
@@ -1181,13 +1237,19 @@ def build_post_prompt(*, project_dir: Path, language: str = "en", style: str = D
 
 
 def build_chapter_revise_prompt(*, instruction: str, project_dir: Path, budget_usd: float,
-                                chapter: dict[str, Any]) -> str:
+                                chapter: dict[str, Any], quality: str = DEFAULT_QUALITY) -> str:
     """What ONE chapter's director is asked when a chaptered video is changed (engine/agent/series.py,
     revise_series): the showrunner's instruction for this chapter. The session is the chapter's own,
     so its brief (the chapter rules, the take review, the register) is still in its history."""
     project = str(project_dir)
     number, count = int(chapter.get("index", 1)), int(chapter.get("count", 1))
     title = str(chapter.get("title") or f"Chapter {number}")
+    footage = (
+        "a take with `fal_avatar` and motion on a scene without a take with\n"
+        "`h3_max_video`, naming no model: both use this video's high-quality one by themselves;"
+        if clean_quality(quality) == "high" else
+        "a take with `fal_avatar`, model h3max-turbo; motion on a\n"
+        "scene without a take with `h3_max_video`;")
     return f"""The client watched the finished video this chapter belongs to and wants a change. You are again
 running unattended: never pause for approval, decide and record. You produced chapter {number} of
 {count}, "{title}". What the showrunner asks of THIS chapter:
@@ -1201,8 +1263,7 @@ chapter still starts and ends on plain cuts, on the same first and last shot unl
 about them.
 
 Apply the change with the smallest edit that honors it: reuse every asset that is still right and
-make again only what the change touches (a take with `fal_avatar`, model h3max-turbo; motion on a
-scene without a take with `h3_max_video`; a new picture with {IMAGE_MODEL} at {IMAGE_QUALITY}
+make again only what the change touches ({footage} a new picture with {IMAGE_MODEL} at {IMAGE_QUALITY}
 quality, from the portrait when it shows the presenter). A spoken line that changes is spoken again
 with `voiceover_tts`, called with just that line (its `id`, its new `text` and its `output_path`
 `{project}/assets/audio/<line id>.mp3`): it uses the video's own voice. If it answers that the voice
@@ -1295,8 +1356,9 @@ one short plain sentence about the video for the client who is watching.
 
 
 def build_revise_prompt(*, feedback: str, project_dir: Path, budget_usd: float,
-                        style: str = DEFAULT_STYLE) -> str:
+                        style: str = DEFAULT_STYLE, quality: str = DEFAULT_QUALITY) -> str:
     project = str(project_dir)
+    footage = _footage_of_a_revision(clean_quality(quality))
     kept_style = (
         "\nThis video is in the mention style: it presents and praises the product with no call to action, "
         "no offer wording and no end card. The revision keeps that, unless the feedback itself asks for one.\n"
@@ -1309,8 +1371,7 @@ running unattended: never pause for approval, decide and record. Their feedback:
 Read {project}/artifacts/video_plan.md first to see what the video was built to be, then apply the
 feedback with the smallest change that honors it: reuse every asset that is still right, regenerate
 only what the feedback touches, and keep every locked production decision from the original brief
-(one voice, fal_avatar takes for on-camera speech - model h3max-turbo, and a delivered take's lips are
-fixed in place before the take is regenerated - h3_max_video motion on scenes without a take,
+(one voice, {footage}
 {IMAGE_MODEL} at {IMAGE_QUALITY} quality for any new image, review gates). A spoken line that
 changes is spoken again with `voiceover_tts`, called with just that line (its `id`, `text` and
 `output_path`): it uses the video's own voice. If it answers that the voice no longer exists or

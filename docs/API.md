@@ -541,6 +541,28 @@ and settings to PhotoRealify's (`apps/upscale/backend/handler.py` in MultiSaaS).
 - **Sizes:** the result is 3072x2048; the video models and image edits are sent a 2048-pixel copy
   (`tools/media_inputs.py`).
 
+## High quality
+
+`options.quality` (`normal` by default, or `high`) decides what the moving footage is made with. In a
+`high` job every presenter take and every clip is made on Meta's Muse Video 2 (720p, people who move
+and gesture like people); a `normal` job uses H3 Max Turbo, as before. Pictures, voice, music,
+captions and the edit are the same in both. The director calls the same two tools either way: they
+read the option from the project's `.job.json` and switch by themselves (`tools/video/muse.py`), so a
+`high` job never falls back to the fast model by habit and a `normal` one cannot reach Muse. A
+revision, a resume and every chapter keep the quality of the video they belong to.
+
+- **Cost:** $0.08 a second of footage, in whole seconds, 4 at least (H3 Max Turbo: $0.04). Settlement
+  replaces it with fal's real bill, which is half of that until 1 January 2027. **Raise
+  `max_budget_usd` by about $0.50 plus $0.05 per second of video when the option is on.**
+- **Time:** 40 to 60 seconds a take and 30 to 40 a clip, made at the same time: one or two minutes
+  more per video.
+- **Failures:** when the provider is busy a request fails within seconds, unbilled; it is sent again
+  for up to four minutes. One its content check refuses is sent once more. When there is still no
+  clip after that, or none within six minutes, that one is made on the full H3 Max model at the same
+  price, and the job's warnings name it. So a high quality video is never lost to the model, and the
+  warnings say how often it did not deliver.
+- **No lip repair:** a take whose lips are wrong is made again.
+
 ## Design notes
 
 - `engine/jobs/` - disk-backed job store (atomic writes), FIFO resource limiters that queue

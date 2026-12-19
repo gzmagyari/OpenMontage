@@ -4989,5 +4989,233 @@
     },
     "source": "https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=bria/fibo-2/edit",
     "verified_on": "2026-10-23"
+  },
+  "meta/muse-video-2/image-to-video": {
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "aspect_ratio": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "16:9",
+                "9:16",
+                "1:1",
+                "4:3",
+                "3:4",
+                "21:9"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Aspect ratio of the generated video. If omitted, the supported ratio closest to the input image is used.",
+          "title": "Aspect Ratio"
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 9964,
+          "examples": [
+            "The person in the painting slowly turns their head and smiles"
+          ],
+          "description": "Text prompt describing the motion.",
+          "title": "Prompt",
+          "minLength": 1
+        },
+        "resolution": {
+          "enum": [
+            "720p"
+          ],
+          "default": "720p",
+          "type": "string",
+          "const": "720p",
+          "description": "Resolution of the generated video.",
+          "title": "Resolution"
+        },
+        "image_url": {
+          "type": "string",
+          "description": "Image used as the first frame of the video.",
+          "title": "Image Url",
+          "examples": [
+            "https://storage.googleapis.com/falserverless/example_inputs/kontext_example_input.webp"
+          ]
+        },
+        "duration": {
+          "type": "integer",
+          "minimum": 4,
+          "default": 5,
+          "description": "Video duration in seconds.",
+          "title": "Duration",
+          "maximum": 30
+        }
+      },
+      "required": [
+        "prompt",
+        "image_url"
+      ],
+      "x-fal-order-properties": [
+        "prompt",
+        "duration",
+        "resolution",
+        "image_url",
+        "aspect_ratio"
+      ],
+      "title": "MarbleDuneImageToVideoInput",
+      "additionalProperties": false
+    },
+    "source": "https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=meta/muse-video-2/image-to-video",
+    "verified_on": "2026-12-18"
+  },
+  "meta/muse-video-2/reference-to-video": {
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "aspect_ratio": {
+          "enum": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3",
+            "3:4",
+            "21:9"
+          ],
+          "default": "16:9",
+          "type": "string",
+          "description": "Aspect ratio of the generated video.",
+          "title": "Aspect Ratio"
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 10000,
+          "examples": [
+            "The man from @Image1 walks into the caf\u00e9 from @Image2 and orders a coffee: \"Just black, please.\""
+          ],
+          "description": "What happens in the clip. Refer to inputs as @Image1, @Image2, ... (reference_image_urls), @Video1, ... (video_urls) and @Audio1, ... (reference_audio_urls), in the order you send them. Put dialogue in quotes with the speaker.",
+          "title": "Prompt",
+          "minLength": 1
+        },
+        "reference_audio_urls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5,
+          "description": "Up to 5 voice or music clips, named @Audio1, @Audio2, ... in the prompt. Converted to WAV; only the first 30 seconds of each are used.",
+          "title": "Reference Audio Urls"
+        },
+        "resolution": {
+          "enum": [
+            "720p"
+          ],
+          "default": "720p",
+          "type": "string",
+          "const": "720p",
+          "description": "Resolution of the generated video.",
+          "title": "Resolution"
+        },
+        "duration": {
+          "type": "integer",
+          "minimum": 4,
+          "default": 5,
+          "description": "Video duration in seconds.",
+          "title": "Duration",
+          "maximum": 30
+        },
+        "reference_image_urls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "description": "Up to 20 reference images (characters, products, places, first frames), named @Image1, @Image2, ... in the prompt.",
+          "title": "Reference Image Urls",
+          "examples": [
+            [
+              "https://storage.googleapis.com/falserverless/example_inputs/dog.png",
+              "https://storage.googleapis.com/falserverless/example_inputs/kontext_example_input.webp"
+            ]
+          ]
+        }
+      },
+      "required": [
+        "prompt"
+      ],
+      "x-fal-order-properties": [
+        "prompt",
+        "duration",
+        "resolution",
+        "reference_image_urls",
+        "reference_audio_urls",
+        "aspect_ratio"
+      ],
+      "title": "MarbleDuneReferenceToVideoInput",
+      "additionalProperties": false
+    },
+    "source": "https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=meta/muse-video-2/reference-to-video",
+    "verified_on": "2026-12-18"
+  },
+  "meta/muse-video-2/text-to-video": {
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "aspect_ratio": {
+          "enum": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3",
+            "3:4",
+            "21:9"
+          ],
+          "default": "16:9",
+          "type": "string",
+          "description": "Aspect ratio of the generated video.",
+          "title": "Aspect Ratio"
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 10000,
+          "examples": [
+            "A red apple rolls slowly across a sunlit wooden table, soft morning light"
+          ],
+          "description": "Text prompt describing the video to generate.",
+          "title": "Prompt",
+          "minLength": 1
+        },
+        "resolution": {
+          "enum": [
+            "720p"
+          ],
+          "default": "720p",
+          "type": "string",
+          "const": "720p",
+          "description": "Resolution of the generated video.",
+          "title": "Resolution"
+        },
+        "duration": {
+          "type": "integer",
+          "minimum": 4,
+          "default": 5,
+          "description": "Video duration in seconds.",
+          "title": "Duration",
+          "maximum": 30
+        }
+      },
+      "required": [
+        "prompt"
+      ],
+      "x-fal-order-properties": [
+        "prompt",
+        "duration",
+        "resolution",
+        "aspect_ratio"
+      ],
+      "title": "MarbleDuneTextToVideoInput",
+      "additionalProperties": false
+    },
+    "source": "https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=meta/muse-video-2/text-to-video",
+    "verified_on": "2026-12-18"
   }
 }

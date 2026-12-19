@@ -47,7 +47,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from engine.agent.brief import build_plan_brief, build_series_revise_prompt, clean_resolution, realism_on
+from engine.agent.brief import (build_plan_brief, build_series_revise_prompt, clean_quality, clean_resolution,
+                                realism_on)
 from engine.jobs.context import JobContext, JobFailed, JobStopped
 from engine.jobs.models import CostLine, Job, JobKind, JobStatus
 
@@ -1027,7 +1028,8 @@ async def _plan(run: _Run) -> None:
         await R._check_video_references(references)
         state["references"] = reference_manifest(references)
         (project_dir / ".job.json").write_text(
-            json.dumps({"profile": "youtube", "resolution": resolution, "realism": realism}),
+            json.dumps({"profile": "youtube", "resolution": resolution, "realism": realism,
+                        "quality": clean_quality(run.options.get("quality"))}),
             encoding="utf-8")
         state.setdefault("plan_budget", plan_budget_usd(run.total, ctx.max_budget_usd))
         brief = build_plan_brief(prompt=request.get("prompt", ""), references=references,

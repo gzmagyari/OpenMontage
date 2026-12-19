@@ -1,11 +1,14 @@
 """The job's own options, where a paid tool finds them.
 
-The runner writes ``<project>/.job.json`` (profile, resolution, realism) before the
+The runner writes ``<project>/.job.json`` (profile, resolution, realism, quality) before the
 agent session starts, and a tool runs inside that job's box with
 ``OPENMONTAGE_PROJECT_DIR`` set - so a take or clip call that does not name a
 resolution uses the job's own tier instead of silently billing the 768P default
 on a 480p job, and ``openai_image`` knows whether the job asked for the realism
 pass. Advisory: an explicit ``resolution`` input always wins.
+
+``quality`` is not advisory: in a "high" job ``fal_avatar`` and ``h3_max_video`` make everything
+with tools/video/muse.py, whatever model the call names, and in a "normal" job nothing can.
 
 The job's desk runs in the API process, which serves many jobs at once, so it
 names the job with ``project_scope`` (a context variable) while it prices a call.
@@ -66,6 +69,12 @@ def job_profile() -> str | None:
 def job_realism() -> str | None:
     """The job's realism level ("basic", "high" or "extreme"), or None when the pass is off."""
     return _job_value("realism", lambda v: v in _REALISM_LEVELS)
+
+
+def high_quality() -> bool:
+    """Whether the job makes its footage in "high" quality. A job written before the option
+    existed has no ``quality`` and is a normal one."""
+    return _job_value("quality", lambda v: v in ("normal", "high")) == "high"
 
 
 def with_job_tier(inputs: dict) -> dict:

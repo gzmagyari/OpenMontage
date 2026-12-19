@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from engine.agent.activity import ActivityFeed
 from engine.agent.brief import (build_brief, build_chapter_revise_prompt, build_post_prompt, build_revise_prompt,
-                                clean_profile,
+                                clean_profile, clean_quality,
                                 clean_resolution, clean_style, realism_on)
 from engine.agent.budget import BudgetMeter
 from engine.agent.session import (AgentAuthError, AgentSession, AgentUnavailable, RunOutcome,
@@ -939,8 +939,12 @@ async def run_video(ctx: JobContext) -> dict[str, Any]:
     # pass on every photo it makes (tools/graphics/realism.py).
     realism = str(options.get("realism") or "off").lower()
     realism = realism if realism_on(realism) else "off"
+    # High quality (options.quality): the take and clip tools read it here and make everything on
+    # the high-quality model. The file stays with the project, so revisions and resumes keep it.
+    quality = clean_quality(options.get("quality"))
     (project_dir / ".job.json").write_text(
-        json.dumps({"profile": profile, "resolution": resolution, "realism": realism}), encoding="utf-8")
+        json.dumps({"profile": profile, "resolution": resolution, "realism": realism, "quality": quality}),
+        encoding="utf-8")
 
     brief = build_brief(
         prompt=ctx.job.request.get("prompt", ""),
@@ -956,6 +960,7 @@ async def run_video(ctx: JobContext) -> dict[str, Any]:
         resolution=resolution,
         chapter=chapter,
         realism=realism,
+        quality=quality,
     )
     if chapter:
         # The whole video's look: staged now so the plan's tokens replace the starter's.
@@ -1065,7 +1070,7 @@ async def run_revise(ctx: JobContext) -> dict[str, Any]:
     agent_dir = ctx.job_dir / "agent"
     session_file = agent_dir / "session_id.txt"
     own_session = session_file.read_text(encoding="utf-8").strip() if session_file.is_file() else None
-    # A revision keeps the language and the style of the video it revises.
+    # A revision keeps the language, the style and the quality of the video it revises.
     root = _root_options(ctx.services.store, parent)
     style = clean_style(root.get("style"))
     # A chapter of a chaptered video (engine/agent/series.py, revise_series): its director gets the
@@ -1076,11 +1081,11 @@ async def run_revise(ctx: JobContext) -> dict[str, Any]:
     elif chapter:
         prompt = build_chapter_revise_prompt(
             instruction=ctx.job.request.get("feedback", ""), project_dir=project_dir,
-            budget_usd=ctx.max_budget_usd, chapter=chapter)
+            budget_usd=ctx.max_budget_usd, chapter=chapter, quality=clean_quality(root.get("quality")))
     else:
         prompt = build_revise_prompt(
             feedback=ctx.job.request.get("feedback", ""), project_dir=project_dir, budget_usd=ctx.max_budget_usd,
-            style=style)
+            style=style, quality=clean_quality(root.get("quality")))
     baseline = _cost_log_baseline(ctx, project_dir)
     exports = _exports_baseline(ctx, project_dir)
     parent_claude = float((parent.result.get("agent") or {}).get("cost_usd") or 0.0)

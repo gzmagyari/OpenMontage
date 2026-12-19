@@ -1,4 +1,8 @@
-"""fal's post-trained H3 Max and H3 Max Turbo; deliberately distinct from MiniMax H3."""
+"""fal's post-trained H3 Max and H3 Max Turbo; deliberately distinct from MiniMax H3.
+
+In a job made in "high" quality every clip comes from tools/video/muse.py instead, whatever model
+the call names (``_execute_high``). Nothing here changes for any other job.
+"""
 
 from tools.fal_media import FalMedia
 
@@ -54,14 +58,71 @@ class H3MaxVideo(FalMedia):
         return math.ceil(float(self._requested_seconds(inputs, endpoint)))
 
     def execute(self, inputs):
-        from tools.job_options import with_job_tier
-
-        return super().execute(with_job_tier(inputs))
-
-    def estimate_cost(self, inputs):
-        from tools.job_options import with_job_tier
+        from tools.job_options import high_quality, with_job_tier
 
         inputs = with_job_tier(inputs)
+        if high_quality() and not inputs.get("resume_job"):
+            return self._execute_high(inputs)
+        return super().execute(inputs)
+
+    def _execute_high(self, inputs):
+        """The clip on the high-quality model. The request is first built as H3 Max would be sent
+        it: that checks it, and it is what makes the clip when the other model gives none (at the
+        same price a second; the operator is told)."""
+        import os
+
+        from tools.base_tool import ToolResult
+        from tools.video import muse
+
+        key = os.getenv("FAL_KEY") or os.getenv("FAL_AI_API_KEY")
+        if not key:
+            return ToolResult(success=False, error="FAL_KEY is not configured")
+        full = {**inputs, "model": "h3-max"}
+        output_path = str(inputs.get("output_path") or f"{self.name}.mp4")
+        try:
+            _, operation, endpoint, request = self.build_request(full)
+            clip = muse.shot(request, output_path=output_path, api_key=key)
+        except muse.NoClip as exc:
+            result = super().execute(full)
+            result.data = {**(result.data or {}), "operator_note": exc.operator_note(output_path),
+                           "abandoned_request_ids": exc.abandoned}
+            return result
+        except Exception as exc:
+            lost = isinstance(exc, muse.ClipLost)
+            return ToolResult(success=False, error=str(exc).replace(key, "[REDACTED]"),
+                              data={"request_ids": [exc.request_id]} if lost else {},
+                              cost_usd=exc.cost_usd if lost else 0.0)
+        data = {
+            "provider": self.provider,
+            "hosting_provider": "fal.ai",
+            "model": muse.MODEL,
+            "operation": operation,
+            "output": output_path,
+            "outputs": [output_path],
+            "clip_seconds": clip.seconds,
+            "request_ids": [clip.request_id] if clip.request_id else [],
+            "cost_status": "priced",
+        }
+        asked = self._requested_seconds(inputs, endpoint)
+        if abs(clip.seconds - asked) > 0.05:
+            data["note"] = (f"asked for {asked:g} s: clips here are whole seconds and {muse.MIN_SECONDS} at least, "
+                            f"so this one runs {clip.seconds} s")
+        if clip.abandoned:
+            data["abandoned_request_ids"] = clip.abandoned
+        note = clip.operator_note(output_path)
+        if note:
+            data["operator_note"] = note
+        return ToolResult(success=True, data=data, artifacts=[output_path], cost_usd=clip.cost_usd, model=muse.MODEL)
+
+    def estimate_cost(self, inputs):
+        from tools.job_options import high_quality, with_job_tier
+
+        inputs = with_job_tier(inputs)
+        if high_quality():
+            from tools.video import muse
+
+            endpoint = self._route({**inputs, "model": "h3-max"})[2]
+            return muse.price(self._requested_seconds(inputs, endpoint))
         endpoint = self._route(inputs)[2]
         rate = self._billed_rate(endpoint, inputs)
         if rate is None:

@@ -16,6 +16,9 @@ Four modes:
   any paid call (a silent track would otherwise produce a dead-mouthed video).
 - lip-sync fix: pass ``video_path``/``video_url`` instead of an image to re-sync
   the lips of ANY existing speech video to the audio (one pass + re-mux).
+
+A job made in "high" quality has one mode instead: every take comes from tools/video/muse.py,
+whatever model the call names (``_run_high``). Nothing above changes for any other job.
 """
 
 from __future__ import annotations
@@ -360,18 +363,19 @@ class FalAvatar(BaseTool):
 
     @staticmethod
     def _mux_audio(video: Path, audio: Path, dst: Path, trim_seconds: float | None = None,
-                   speed: float | None = None) -> Path:
+                   speed: float | None = None, picture: str | None = None) -> Path:
         """Replace the video's soundtrack with ``audio`` verbatim. Without a trim the video is
         stream-copied; with ``trim_seconds`` (native mode: cut the plate's silent tail at the
         line's end) the video is re-encoded for a frame-exact cut - stream copy + -shortest could
         only cut at a keyframe and leave the picture running past the voice. ``speed`` (with a
-        trim only) plays the picture that much faster first, at the frame rate it came in."""
+        trim only) plays the picture that much faster first, at the frame rate it came in;
+        ``picture`` (with a trim only) is an ffmpeg filter for it instead."""
         if trim_seconds is None:
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(video), "-i", str(audio),
                             "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
                             "-shortest", str(dst)], check=True, timeout=300)
         else:
-            fit = []
+            fit = ["-vf", picture] if picture else []
             if speed:
                 facts = FalAvatar._clip_facts(video)
                 rate = f",fps={facts[1]:.6f}" if facts else ""
@@ -417,7 +421,7 @@ class FalAvatar(BaseTool):
         return at_480 if str(inputs.get("resolution") or "768P").upper() == "480P" else at_768
 
     def estimate_cost(self, inputs: dict[str, Any]) -> float:
-        from tools.job_options import with_job_tier
+        from tools.job_options import high_quality, with_job_tier
 
         inputs = with_job_tier(inputs)
         seconds = self._audio_seconds(inputs)
@@ -431,6 +435,10 @@ class FalAvatar(BaseTool):
             raise PriceQuoteRequired(
                 "Billing follows the audio length; pass audio_duration_seconds (or a local audio_path) to estimate"
             )
+        if high_quality() and not (inputs.get("video_url") or inputs.get("video_path")):
+            from tools.video import muse
+
+            return muse.price(muse.take_seconds(seconds))
         # Fal bills whole seconds, rounded up (billing events, 2026-11-09): a pass that follows
         # the audio by the line's length, the plate by the length it is asked for.
         line = math.ceil(float(seconds))
@@ -514,7 +522,7 @@ class FalAvatar(BaseTool):
 
     # -- execute -------------------------------------------------------------------------
     def execute(self, inputs: dict[str, Any]) -> ToolResult:
-        from tools.job_options import with_job_tier
+        from tools.job_options import high_quality, with_job_tier
 
         inputs = with_job_tier(inputs)
         api_key = self._get_api_key()
@@ -530,9 +538,15 @@ class FalAvatar(BaseTool):
         if not (inputs.get("audio_url") or inputs.get("audio_path")):
             return ToolResult(success=False, error="audio_url or audio_path is required")
         if inputs.get("video_url") or inputs.get("video_path"):
+            if high_quality():
+                return ToolResult(success=False, error=(
+                    "this job's takes have no lip repair: make the take again from its portrait (image_path and "
+                    "audio_path), with a clearer performance in the prompt"))
             return self._run_chain(inputs, api_key)  # lip-sync fix mode
         if not (inputs.get("image_url") or inputs.get("image_path")):
             return ToolResult(success=False, error="image_url or image_path is required")
+        if high_quality():
+            return self._run_high(inputs, api_key)
 
         model = inputs.get("model") or self.NATIVE
         if model in self._PLATES or model == self.COMPOSITE:
@@ -670,6 +684,103 @@ class FalAvatar(BaseTool):
         except Exception:  # a picture that could not be made never costs a delivered take
             return None
 
+    def _prepared_line(self, inputs: dict[str, Any], output_path: Path) -> tuple[Path, float]:
+        """The line's audio as a local file, checked before anything is spent, and its length."""
+        import requests
+
+        work = output_path.parent
+        if inputs.get("audio_path"):
+            audio_local = Path(inputs["audio_path"])
+            if not audio_local.exists():
+                raise FileNotFoundError(f"File not found: {audio_local}")
+        else:
+            audio_local = work / f".{output_path.stem}.audio"
+            blob = requests.get(inputs["audio_url"], timeout=300)
+            blob.raise_for_status()
+            audio_local.write_bytes(blob.content)
+        if inputs.get("trim_silence"):
+            audio_local = self._trim_silence(audio_local, work / f".{output_path.stem}.trimmed.wav")
+        peak = self._audio_peak(audio_local)
+        if peak is not None and peak < self._MIN_AUDIO_PEAK:
+            raise ValueError(f"the audio is silent (peak {peak:.4f}); refusing to spend on a dead-mouthed video")
+        audio_seconds = self._probe_duration(str(audio_local)) or self._audio_seconds(inputs)
+        if audio_seconds is None:
+            raise ValueError("cannot determine the audio duration")
+        if not (inputs.get("video_url") or inputs.get("video_path")) and audio_seconds > 14.5:
+            raise ValueError(f"audio is {audio_seconds:.1f}s; the acting plate caps at 15s - split the take")
+        return audio_local, float(audio_seconds)
+
+    # -- a "high" quality job's take ------------------------------------------------------
+    def _run_high(self, inputs: dict[str, Any], api_key: str) -> ToolResult:
+        """One take on the high-quality model (tools/video/muse.py): the portrait acts this very
+        line, the picture is cut to it, and the line's own recording is laid on it, so the edit
+        gets the same kind of file as from any other take. When that model gives no clip the
+        take is made on the full H3 Max model, which costs the same a second, and the operator
+        is told."""
+        from tools.video import muse
+        from tools.video._shared import probe_output
+
+        started = time.time()
+        output_path = Path(inputs.get("output_path", "fal_avatar_take.mp4"))
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        raw = output_path.with_name(f".{output_path.stem}.raw.mp4")
+        paid: dict[str, Any] = {}  # what a clip that was made costs, should the take still fail
+        try:
+            audio, seconds = self._prepared_line(inputs, output_path)
+            clip = muse.take(image=inputs.get("image_path") or inputs["image_url"], audio=audio,
+                             line_seconds=seconds, direction=inputs.get("prompt"), output_path=raw, api_key=api_key)
+            paid = {"request_id": clip.request_id, "cost_usd": clip.cost_usd}
+            self._mux_audio(raw, audio, output_path, trim_seconds=seconds, picture=muse.take_picture())
+            peak = self._audio_peak(output_path)
+            if peak is not None and peak < self._MIN_AUDIO_PEAK:
+                raise ValueError("the delivered clip has no audible audio after muxing")
+        except muse.NoClip as exc:
+            result = self._run_chain({**inputs, "model": self.NATIVE_FULL}, api_key)
+            result.data = {**(result.data or {}), "operator_note": exc.operator_note(output_path),
+                           "abandoned_request_ids": exc.abandoned}
+            return result
+        except Exception as exc:
+            if isinstance(exc, muse.ClipLost):
+                paid = {"request_id": exc.request_id, "cost_usd": exc.cost_usd}
+            return ToolResult(
+                success=False,
+                error=f"fal.ai avatar generation failed: {str(exc).replace(api_key, '[REDACTED]')}",
+                data={"request_ids": [paid["request_id"]]} if paid.get("request_id") else {},
+                cost_usd=paid.get("cost_usd", 0.0),
+                duration_seconds=round(time.time() - started, 2),
+            )
+        finally:
+            raw.unlink(missing_ok=True)
+        probe = probe_output(output_path)
+        data = {
+            "provider": self.provider,
+            "model": muse.MODEL,
+            "mode": "high",
+            "endpoints": [clip.endpoint],
+            "output": str(output_path),
+            "clip_seconds": clip.seconds,
+            "cost_breakdown": {"take": clip.cost_usd},
+            "request_ids": [clip.request_id] if clip.request_id else [],
+            "cost_status": "estimated",
+            **probe,
+        }
+        if clip.abandoned:
+            data["abandoned_request_ids"] = clip.abandoned
+        note = clip.operator_note(output_path)
+        if note:
+            data["operator_note"] = note
+        start_check = self._start_check(output_path, probe.get("duration_seconds"))
+        if start_check:
+            data["start_check"] = start_check
+        return ToolResult(
+            success=True,
+            data=data,
+            artifacts=[str(output_path)],
+            cost_usd=clip.cost_usd,
+            duration_seconds=round(time.time() - started, 2),
+            model=clip.endpoint,
+        )
+
     # -- composite / lip-sync fix runner -------------------------------------------------
     def _run_chain(self, inputs, api_key, resume: dict | None = None) -> ToolResult:
         from tools.provider_jobs import save_job
@@ -685,25 +796,7 @@ class FalAvatar(BaseTool):
         try:
             if not job:
                 # 1) obtain the audio locally, gate it, optionally tighten pauses -----------
-                if inputs.get("audio_path"):
-                    audio_local = Path(inputs["audio_path"])
-                    if not audio_local.exists():
-                        raise FileNotFoundError(f"File not found: {audio_local}")
-                else:
-                    audio_local = work / f".{output_path.stem}.audio"
-                    blob = requests.get(inputs["audio_url"], timeout=300)
-                    blob.raise_for_status()
-                    audio_local.write_bytes(blob.content)
-                if inputs.get("trim_silence"):
-                    audio_local = self._trim_silence(audio_local, work / f".{output_path.stem}.trimmed.wav")
-                peak = self._audio_peak(audio_local)
-                if peak is not None and peak < self._MIN_AUDIO_PEAK:
-                    raise ValueError(f"the audio is silent (peak {peak:.4f}); refusing to spend on a dead-mouthed video")
-                audio_seconds = self._probe_duration(str(audio_local)) or self._audio_seconds(inputs)
-                if audio_seconds is None:
-                    raise ValueError("cannot determine the audio duration")
-                if not (inputs.get("video_url") or inputs.get("video_path")) and audio_seconds > 14.5:
-                    raise ValueError(f"audio is {audio_seconds:.1f}s; the acting plate caps at 15s - split the take")
+                audio_local, audio_seconds = self._prepared_line(inputs, output_path)
                 audio_url = self._upload(audio_local, api_key)
                 asked_model = inputs.get("model") or self.NATIVE
                 if inputs.get("video_url") or inputs.get("video_path"):

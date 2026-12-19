@@ -344,7 +344,9 @@ reference-image inputs are normalized to the provider's `images` array.
 Lyria 3.5, $0.10 a track), `fal_elevenlabs_music` (exact length, $0.60 per started minute),
 `fal_avatar` (talking takes) and `h3_max_video` (clips without speech): both use H3 Max
 Turbo by default, $0.028 a second at 768P, and take the full H3 Max model by name
-(`h3max` / `h3-max`, $0.056 a second)
+(`h3max` / `h3-max`, $0.056 a second). In a job made with `options.quality: "high"` both make
+everything on Meta's Muse Video 2 instead ($0.08 a second, half of that until 1 January 2027;
+`tools/video/muse.py`, "High quality" in `docs/API.md`)
 **Env var:** `FAL_KEY`
 
 #### Setup

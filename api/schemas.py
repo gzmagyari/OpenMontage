@@ -94,6 +94,14 @@ class VideoOptions(BaseModel):
                     "$0.15 per picture, about $1 per minute of video: raise max_budget_usd by that "
                     "much (a 2-minute video: about $2), or the video can run out of budget before "
                     "its last pictures and clips.")
+    quality: Literal["normal", "high"] = Field(
+        default="normal",
+        description="What the moving footage is made with. 'high' makes every presenter take and every "
+                    "clip on the most lifelike model (people move and gesture naturally, 720p footage). "
+                    "It costs about twice as much per second of footage and adds one or two minutes: "
+                    "raise max_budget_usd by about $0.50 plus $0.05 per second of video. 'normal' (the "
+                    "default) is the fast model. A revision or a resume keeps the quality of the video it "
+                    "continues. Pictures, voice, music and captions are the same in both.")
 
     @model_validator(mode="after")
     def _duration_fits_profile(self) -> "VideoOptions":

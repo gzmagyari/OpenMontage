@@ -66,6 +66,7 @@ CASES = {
     "ad_no_references": lambda: _brief(references=[]),
     "ad_supplied_footage": lambda: _brief(references=[PICTURE, FOOTAGE]),
     "ad_realism": lambda: _brief(realism="high"),
+    "ad_high_quality": lambda: _brief(quality="high"),
     "ad_spanish_45s": lambda: _brief(language="es", duration_seconds=45, budget_usd=6.25),
     "ad_post_prompt": lambda: build_post_prompt(project_dir=PROJECT, language="en", style="promote"),
     "ad_post_prompt_mention": lambda: build_post_prompt(project_dir=PROJECT, language="en", style="mention"),
@@ -73,6 +74,8 @@ CASES = {
                                               budget_usd=2.0, style="promote"),
     "ad_revision_mention": lambda: build_revise_prompt(feedback="Make the logo bigger.", project_dir=PROJECT,
                                                       budget_usd=2.0, style="mention"),
+    "ad_revision_high_quality": lambda: build_revise_prompt(feedback="Make the logo bigger.", project_dir=PROJECT,
+                                                           budget_usd=3.0, style="promote", quality="high"),
     # The YouTube recipe.
     "youtube_default": lambda: _youtube(),
     "youtube_captions": lambda: _youtube(captions=True),
